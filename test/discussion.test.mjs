@@ -25,7 +25,7 @@ test('three speakers take turns twice, then Pang summarizes the exact preceding 
   const {room} = await discuss({...start,topic,rounds:2,modes:{claude:'auto',gemini:'auto',pang:'auto'}});
   assert.equal(room.total,7);
   const transcript = [];
-  const names = {codex:'캡틴',gemini:'Gemini',claude:'Claude'};
+  const names = {codex:'팡팡이',gemini:'Gemini',claude:'Claude'};
   for (const [i,provider] of ['codex','gemini','claude','codex','gemini','claude','codex'].entries()) {
     const phase = i < 3 ? 'opening' : i < 6 ? 'challenge' : 'summary';
     const live = (await discuss()).room;

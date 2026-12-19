@@ -1,3 +1,5 @@
+import {stripWakeWord} from './wake-word.mjs';
+
 // One utterance edits the draft. Sending always stays with the user.
 export function createSpeech({ input, onListening, notify, onHear=()=>{}, language=()=> 'ko-KR', windowRef = window }) {
   let active;
@@ -76,8 +78,8 @@ export function createSpeech({ input, onListening, notify, onHear=()=>{}, langua
 
 // Listening is armed by a user gesture. Stop recognition before speaking or
 // dispatching anything, and ignore late results from an earlier utterance.
-export function createConversation({onText,onState,onFallback,onHear=()=>{},language=()=> 'ko-KR',windowRef=window}) {
-  let listening, enabled=false, timer, quiet=0;
+export function createConversation({onText,onState,onFallback,onHear=()=>{},onStandby=()=>{},language=()=> 'ko-KR',windowRef=window}) {
+  let listening, enabled=false, timer, quiet=0, standby=false, shortEnds=0;
   function release(mic){
     if(!mic||mic!==listening)return false;
     listening=null;
@@ -87,6 +89,8 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},lang
   }
   function stop(){
     enabled=false;
+    if(standby)onStandby(false);
+    standby=false;
     clearTimeout(timer);
     release(listening);
   }
@@ -99,9 +103,12 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},lang
     clearTimeout(timer);
     timer=setTimeout(listen,delay);
   }
-  function silence(){
-    if(++quiet>=3)return stop();
-    resume(600);
+  function silence(since){
+    // A browser repeatedly ending immediately is not usable. Avoid an endless restart loop.
+    shortEnds=Date.now()-since<400?shortEnds+1:0;
+    if(shortEnds>=3)return fallback('마이크가 바로 종료돼요. Safari의 마이크 권한과 음성 인식을 확인해 주세요.');
+    if(++quiet>=3&&!standby){standby=true;onStandby(true)}
+    resume(standby?700:450);
   }
   function listen(){
     if(!enabled||listening)return;
@@ -111,6 +118,7 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},lang
     try{
       const mic=new Recognition();
       listening=mic;
+      const since=Date.now();
       mic.lang=language()==='en-US'?'en-US':'ko-KR';
       mic.continuous=false;
       mic.interimResults=true;
@@ -125,23 +133,30 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},lang
         hearing();
         const text=Array.from(e.results).filter(r=>r.isFinal).map(r=>r[0].transcript.trim()).join(' ').trim();
         if(!text||!release(mic))return;
+        shortEnds=0;
+        const command=stripWakeWord(text);
+        if(/^(?:듣기\s*(?:멈춰|종료|그만)|그만\s*들어|대화\s*종료|잘\s*자|stop listening|end conversation|good night)[.!?~ ]*$/i.test(command))return stop();
+        if(standby&&command===text)return resume(400);
+        if(standby)onStandby(false);
+        standby=false;
         quiet=0;
-        if(/^(?:(?:캡틴(?:아|이야)?|(?:hey )?captain(?: agent)?)[,， ]*)?(?:듣기\s*(?:멈춰|종료|그만)|그만\s*들어|대화\s*종료|잘\s*자|stop listening|end conversation|good night)[.!?~ ]*$/i.test(text))return stop();
         if(text.length>1400)return fallback('조금 더 짧게 말씀해 주세요.');
         onText(text);
       };
       mic.onerror=e=>{
         if(!release(mic))return;
-        if(e.error==='no-speech')return silence();
-        fallback(e.error==='not-allowed'?'마이크 권한을 확인해 주세요.':'인식이 중단됐어요. 캡틴을 다시 누르거나 키보드로 받아쓰세요.');
+        if(e.error==='no-speech')return silence(since);
+        if(e.error==='not-allowed'||e.error==='service-not-allowed')
+          return fallback('마이크와 음성 인식 권한을 확인해 주세요. iPhone·iPad에서는 Safari에서 열고 Siri를 켜 주세요.');
+        fallback('인식이 중단됐어요. 팡팡이를 다시 누르거나 키보드로 받아쓰세요.');
       };
-      mic.onend=()=>{if(release(mic))silence()};
+      mic.onend=()=>{if(release(mic))silence(since)};
       mic.start();
       if(listening===mic)onState(true);
     }catch{fallback('마이크를 시작할 수 없어요. 키보드의 받아쓰기를 이용하세요.')}
   }
   return {
-    start(){stop();quiet=0;enabled=true;listen()},
-    stop,resume,get active(){return enabled},
+    start(){stop();quiet=0;shortEnds=0;enabled=true;listen()},
+    stop,resume,get active(){return enabled},get listening(){return !!listening},get standby(){return standby},
   };
 }

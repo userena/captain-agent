@@ -5,7 +5,7 @@ import { createAvatar } from '../public/avatar.js';
 const ko = { lang: 'ko-KR', localService: true };
 const remote = { lang: 'ko-KR', localService: false };
 
-function setup(t, voices = [remote, ko]) {
+function setup(t, voices = [remote, ko], voiceChoice) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const paints = [], notices = [], moods = [], sounds = [], images = [];
   const ctx = { clearRect() {}, drawImage(img, ...coords) { paints.push(coords); },
@@ -36,7 +36,7 @@ function setup(t, voices = [remote, ko]) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
     t.after(() => old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]);
   }
-  const avatar = createAvatar({ mount, stage, notify: msg => notices.push(msg), onMood: mood => moods.push(mood) });
+  const avatar = createAvatar({ mount, stage, voiceChoice, notify: msg => notices.push(msg), onMood: mood => moods.push(mood) });
   return { avatar, mount, stage, canvas, motion, synth, paints, notices, moods, sounds, images };
 }
 
@@ -126,4 +126,94 @@ test('English replies prefer an installed voice and never select a remote voice'
   assert.equal(sounds[0].voice,english);
   assert.equal(sounds[0].lang,'en-US');
   avatar.stop();
+});
+
+test('the two local pickers keep stable IDs, deduplicate repeated entries and distinguish identical display names',t=>{
+  const one={...ko,name:'가람',voiceURI:'ko-one'};
+  const two={...ko,name:'가람',voiceURI:'ko-two',lang:'ko_KR'};
+  const uk={name:'Robin',voiceURI:'en-uk',lang:'en_GB',localService:true};
+  const us={name:'Taylor',voiceURI:'en-us',lang:'en-US',localService:true};
+  const prefs={'ko-KR':'ko-two','en-US':'en-uk'};
+  const {avatar,sounds,synth}=setup(t,[remote,one,{...one},two,uk,us,{...one,localService:undefined,voiceURI:'unknown'}],lang=>prefs[lang]);
+  assert.deepEqual(avatar.voices('ko-KR'),[
+    {id:'ko-one',name:'가람',lang:'ko-KR'},{id:'ko-two',name:'가람 (2)',lang:'ko-KR'},
+  ]);
+  assert.deepEqual(avatar.voices('en-US').map(v=>v.id),['en-us','en-uk']);
+  assert.deepEqual(avatar.voices('fr-FR'),[]);
+  synth.getVoices=()=>[uk,two,one,us];
+  avatar.speak('두 번째 목소리');
+  assert.equal(sounds.at(-1).voice,two);
+  avatar.speak('Read the next answer');
+  assert.equal(sounds.at(-1).voice,uk);
+  assert.equal(sounds.at(-1).lang,'en-GB');
+  synth.getVoices=()=>[one,{...two,localService:false},us];
+  avatar.speak('로컬 음성으로 대체');
+  assert.equal(sounds.at(-1).voice,one);
+  avatar.speak('Use the remaining installed voice.');
+  assert.equal(sounds.at(-1).voice,us);
+  avatar.stop();
+});
+
+test('partial or missing voice events are retried briefly and never resume a cancelled utterance',t=>{
+  const {avatar,sounds,synth,notices}=setup(t,[]);
+  const results=[];
+  avatar.speak('곧 시작',ok=>results.push(ok));
+  synth.getVoices=()=>[remote];
+  synth.dispatchEvent(new Event('voiceschanged'));
+  t.mock.timers.tick(300);
+  assert.equal(sounds.length,0);
+  synth.getVoices=()=>[ko];
+  t.mock.timers.tick(151);
+  assert.equal(sounds.length,1);
+  synth.dispatchEvent(new Event('voiceschanged'));
+  sounds[0].onend();
+  assert.deepEqual(results,[true]);
+  synth.getVoices=()=>[];
+  avatar.speak('기다리다 취소');
+  avatar.stop();
+  synth.getVoices=()=>[ko];
+  synth.dispatchEvent(new Event('voiceschanged'));
+  t.mock.timers.tick(2000);
+  assert.equal(sounds.length,1);
+  assert.deepEqual(notices,[]);
+  synth.getVoices=()=>[];
+  avatar.speak('목록 없음',ok=>results.push(ok));
+  t.mock.timers.tick(2000);
+  assert.deepEqual(results,[true,false]);
+  assert.equal(notices.length,1);
+});
+
+test('gesture preparation is silent, local, optional and does not alter playback callbacks',t=>{
+  const {avatar,sounds,synth,notices}=setup(t,[remote]);
+  assert.equal(avatar.prepareVoice(),false);
+  assert.equal(sounds.length,0);
+  synth.getVoices=()=>[ko];
+  assert.equal(avatar.prepareVoice(),true);
+  avatar.prepareVoice();
+  assert.equal(sounds.length,1);
+  assert.equal(sounds[0].voice,ko);
+  assert.equal(sounds[0].volume,0);
+  assert.equal(sounds[0].text.trim(),'');
+  const completed=[];
+  avatar.speak('준비 후 첫 응답',ok=>completed.push(ok));
+  sounds[0].onerror();
+  assert.equal(sounds.length,2);
+  assert.equal(sounds[1].text,'준비 후 첫 응답');
+  sounds[1].onend();
+  avatar.prepareVoice();
+  assert.equal(sounds.length,2);
+  assert.deepEqual(completed,[true]);
+  assert.deepEqual(notices,[]);
+});
+
+test('absent speech synthesis exposes no choices and never delegates to another service',t=>{
+  const {avatar,sounds,notices}=setup(t);
+  delete window.speechSynthesis;
+  assert.deepEqual(avatar.voices('ko-KR'),[]);
+  assert.equal(avatar.prepareVoice(),false);
+  const results=[];
+  avatar.speak('읽지 못하는 기기',ok=>results.push(ok));
+  assert.deepEqual(results,[false]);
+  assert.equal(sounds.length,0);
+  assert.equal(notices.length,1);
 });

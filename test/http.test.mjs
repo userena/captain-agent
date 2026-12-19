@@ -325,3 +325,26 @@ test('the previous app header still works for a paired client after an upgrade',
   const result=await post('state',{},{cookie,headers:{'x-captain-agent':undefined,'x-pang':'1'}});
   assert.equal(result.status,200);
 });
+
+test('certificate link is temporary, restricted to the home Wi-Fi and only serves the public certificate',async t=>{
+  const deps=services(t), network={address:'192.168.12.8',netmask:'255.255.255.0'};
+  const path='/mobile-voice/'+'c'.repeat(48)+'/Captain-Agent-Voice.cer';
+  let available=true;
+  const voice={certificate:name=>name===path&&available?Buffer.from('public-only'):null};
+  const serve=handler({...deps,network,mobileVoice:voice});
+  async function get(url,port=4377){
+    const req={method:'GET',url,headers:{host:network.address+':'+port},socket:{remoteAddress:'192.168.12.4',localPort:port}};
+    const response={};
+    await serve(req,{setHeader(){},writeHead(code){response.code=code},end(body){response.text=String(body)}});
+    return response;
+  }
+  assert.deepEqual(await get(path),{code:200,text:'public-only'});
+  assert.equal((await get(path,4378)).code,404);
+  assert.equal((await get('/mobile-voice/tls.key')).code,404);
+  deps.verifyHome.mock.mockImplementation(async()=>false);
+  assert.equal((await get(path)).code,404);
+  available=false;
+  assert.equal((await get(path)).code,404);
+  const {post}=tablet(t);
+  assert.notEqual((await post('mobile-voice',{op:'setup'})).status,200);
+});

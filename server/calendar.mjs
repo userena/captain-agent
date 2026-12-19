@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
+import {stripWakeWord} from './wake-word.mjs';
 
 const offsets=[null,0,5,10,15,30,60,120,1440];
 const pad=n=>String(n).padStart(2,'0');
@@ -21,7 +22,7 @@ function localTime(date,time){
 
 export function calendarIntent(text,now=Date.now()){
   if(typeof text!=='string'||text.length>1400)return null;
-  let value=text.normalize('NFKC').trim().replace(/^(?:캡틴(?:아)?|captain(?: agent)?)[,， ]+/i,'')
+  let value=stripWakeWord(text.normalize('NFKC'))
     .replace(/[.!?。]+$/,'').replace(/\s+/g,' ');
   const noun=/(?:일정|스케줄|캘린더|달력|\b(?:calendar|schedule|agenda|event)\b)/i;
   if(!noun.test(value))return null;

@@ -87,3 +87,35 @@ test('wake instructions use the bound private subnet even for non-/24 networks',
   assert.equal(wakeInfo({...n,address:'8.8.8.8'}),null);
   assert.equal(wakeInfo(null),null);
 });
+
+test('after silence, wait for the name instead of executing ambient speech or disarming the mic',t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1});
+  const {talk,received,mics}=conversation();
+  talk.start();
+  for(let i=0;i<3;i++){
+    t.mock.timers.tick(1500);
+    mics[i].onerror({error:'no-speech'});
+    t.mock.timers.tick(800);
+  }
+  assert.ok(talk.active&&talk.standby);
+  mics[3].speak('불 꺼 줘');
+  assert.deepEqual(received,[]);
+  t.mock.timers.tick(500);
+  mics[4].speak('팡 팡 이!');
+  assert.deepEqual(received,['팡 팡 이!']);
+  assert.equal(talk.standby,false);
+  talk.resume(200);t.mock.timers.tick(200);
+  mics[5].speak('팡팡아, 그만 들어');
+  assert.equal(talk.active,false);
+  t.mock.timers.tick(60000);
+  assert.equal(mics.length,6);
+});
+
+test('unusable speech engine stops retrying after repeated immediate disconnects',t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']});
+  const {talk,mics,failed}=conversation();
+  talk.start();
+  for(let i=0;i<3;i++){mics[i].onend();t.mock.timers.tick(450)}
+  assert.equal(talk.active,false);
+  assert.equal(failed.length,1);
+});

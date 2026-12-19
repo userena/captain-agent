@@ -8,7 +8,8 @@ import {calendarIntent} from './calendar.mjs';
 import {englishCommand,englishReply} from './english.mjs';
 import {studioIntent} from './studio.mjs';
 import { parseYoutube,youtubeTask } from './youtube.mjs';
-import { parseKorean, stripWakeWord } from './korean.mjs';
+import { parseKorean } from './korean.mjs';
+import { stripWakeWord, wakeAnswer } from './wake-word.mjs';
 import { createDevices } from './devices.mjs';
 import { createPC } from './pc.mjs';
 import { powerGuard } from './power.mjs';
@@ -129,7 +130,8 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
       const text = request.text?.trim?.();
       if (!valid(text, 1400)) throw new Error('명령을 1~1,400자로 입력해 주세요.');
       const spoken=stripWakeWord(text);
-      const commandText=englishCommand(spoken);
+      if(!request.route && !spoken)return {type:'answer',...wakeAnswer(text)};
+      const commandText=englishCommand(text);
       if(!request.route){
         const use=/^(?:컴퓨터\s*유즈(?:로)?|computer use)[\s,:，]+([\s\S]+)$/i.exec(spoken);
         if(use)return {type:'delegate',target:'computer',text:use[1].trim()};
@@ -159,7 +161,8 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
       }
       const catalog = [...await pc.list(), ...devices.catalog()];
       const intent = request.route === 'device' ? { id:request.id, action:request.action, value:request.value } :
-        ['dot','codex'].includes(request.route) ? {route:request.route, text} : (englishReply(spoken,catalog) ?? parseKorean(commandText || text, catalog));
+        ['dot','codex'].includes(request.route) ? {route:request.route, text} :
+        commandText!==spoken ? parseKorean(commandText,catalog) : (englishReply(text,catalog) ?? parseKorean(text,catalog));
       if (intent?.panel) return {type:'panel',panel:intent.panel};
       if (!intent || intent.route) {
         if (intent?.route === 'codex' && request.route === 'codex') {

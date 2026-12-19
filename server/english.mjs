@@ -1,3 +1,5 @@
+import {conversationalText,stripWakeWord,wakeAnswer} from './wake-word.mjs';
+
 // Exact utterances share the same local actions and approval flow as Korean.
 // Free-form instructions, negations and explicit handoffs never become device actions.
 const commands=[
@@ -25,8 +27,10 @@ const commands=[
   [/^(?:resume youtube|play youtube|youtube play|resume the video)$/, '유튜브 재생'],
   [/^(?:open|launch) youtube$/, '유튜브 열어 줘'],
 ];
-export function englishCommand(raw){
+export function englishCommand(text){
+  const raw=stripWakeWord(text);
   if(!/^[a-z]/i.test(raw))return raw;
+  if(/[?？]/.test(raw)&&/^(?:please[ ,]+)?(?:shut ?down|turn off|power off)\b/i.test(raw))return raw;
   const clean=raw.replace(/\s+/g,' ').replace(/^please[ ,]+/i,'').replace(/(?:,? please)?[.!?]*$/i,'').trim();
   for(const [pattern,action] of commands)if(pattern.test(clean.toLowerCase()))return action;
   let m=/^search youtube for (.+)$/i.exec(clean);
@@ -38,12 +42,16 @@ export function englishCommand(raw){
   return raw;
 }
 
-export function englishReply(text,devices){
+export function englishReply(raw,devices=[]){
+  const text=stripWakeWord(raw);
+  if(!text && raw.trim())return wakeAnswer(raw);
   if(!/^[a-z]/i.test(text))return null;
   const clean=text.toLowerCase().replace(/^please[ ,]+/,'').replace(/(?:,? please)?[.!?]*$/,'').trim();
-  if(/^(?:hi|hello|hey|good morning|good evening)$/.test(clean))return {motion:'wave',reply:'Hello! How can I help?'};
-  if(/^(?:thank you|thanks|are you there)$/.test(clean))return {motion:'nod',reply:'I’m here!'};
-  if(/^(?:dance|do a dance)$/.test(clean))return {motion:'dance',reply:'Let’s dance!'};
+  const phrase=conversationalText(clean);
+  if(/^(?:who are you|what(?: is|['’]s) your name)$/.test(phrase))return {motion:'nod',reply:'I’m PangPang!'};
+  if(/^(?:hi|hello|hey|good morning|good evening)$/.test(phrase))return {motion:'wave',reply:'Hello! How can I help?'};
+  if(/^(?:thank you|thanks|are you there)$/.test(phrase))return {motion:'nod',reply:'I’m here!'};
+  if(/^(?:dance|do a dance)$/.test(phrase))return {motion:'dance',reply:'Let’s dance!'};
   const toggle=/^(?:turn|switch) (on|off) (?:the )?(.+)$/i.exec(clean);
   const reverse=/^turn (?:the )?(.+?) (on|off)$/i.exec(clean);
   const dim=/^(?:set|dim) (?:the )?(.+?)(?: brightness)? to (\d{1,3}) ?(?:%|percent)$/i.exec(clean);

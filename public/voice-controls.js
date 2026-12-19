@@ -1,0 +1,88 @@
+export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,save,state}){
+  const sheet=document.querySelector('#sheet');
+  const ids={'ko-KR':'koChoice','en-US':'enChoice'};
+  const providers=['ko-KR','en-US'];
+  function picker(){
+    modal('팡팡이 목소리',`
+      <p>한국어와 영어를 따로 고를 수 있어요. 각 기기에 설치된 목소리만 사용하고 이 브라우저에 선택을 저장해요.</p>
+      ${providers.map(locale=>`<section class="voiceCard">
+        <label>${locale==='ko-KR'?'한국어':'English'}<select id="${ids[locale]}"></select></label>
+        <small id="${ids[locale]}Info" aria-live="polite"></small>
+        <button class="soft sampleVoice" data-sample="${locale}">${locale==='ko-KR'?'한국어 미리 듣기':'Preview English'}</button>
+        </section>`).join('')}
+      <p>다른 목소리를 추가하려면 기기의 음성 설정에서 내려받은 뒤 이 화면을 다시 여세요. 브라우저에 따라 일부 음성만 표시될 수 있어요.</p>
+      ${button('settings','설정으로 돌아가기','ChevronLeft','soft')}`);
+    const elements=providers.map(locale=>document.getElementById(ids[locale]));
+    const populate=()=>{
+      if(!sheet.open||!elements[0].isConnected)return;
+      for(const [i,node] of elements.entries()){
+        const lang=providers[i],options=avatar.voices(lang);
+        const chosen=pref('voice.'+lang,'');
+        node.replaceChildren(new Option('기기 기본 음성',''));
+        for(const opt of options)node.add(new Option(opt.name+' · '+opt.lang,opt.id));
+        node.value=options.some(opt=>opt.id===chosen)?chosen:'';
+        node.disabled=!options.length;
+        document.getElementById(node.id+'Info').textContent=options.length?
+          (chosen&&!node.value?'이전 목소리가 없어 기본 음성을 사용해요.':'설치된 목소리 '+options.length+'개'):
+          '목소리를 불러올 수 없어요. 기기에서 해당 언어의 음성을 확인하세요.';
+        node.onchange=()=>{save('voice.'+lang,node.value);avatar.stop();populate()};
+      }
+    };
+    const synth=window.speechSynthesis;
+    synth?.addEventListener?.('voiceschanged',populate);
+    const retry=setTimeout(populate,1600);
+    sheet.addEventListener('close',()=>{
+      clearTimeout(retry);
+      synth?.removeEventListener?.('voiceschanged',populate);
+      if(elements[0].isConnected)avatar.stop();
+    },{once:true});
+    populate();
+    for(const sample of sheet.querySelectorAll('[data-sample]')){
+      sample.onclick=()=>avatar.speak(sample.dataset.sample==='ko-KR'?
+        '안녕하세요. 팡팡이예요. 오늘은 뭘 도와드릴까요?':'Hello, I’m PangPang. How can I help you today?');
+    }
+  }
+  function setup(){
+    const local=state()?.owner;
+    const link=state()?.voiceUrl;
+    const valid=link&&new URL(link).protocol==='https:'&&new URL(link).hostname===location.hostname;
+    modal('폰 · iPad 마이크',local?`
+      <p>기존 Wi-Fi 연결을 유지하면서 모바일 음성용 HTTPS 주소를 열어요. 이 PC에 연결한 집 Wi-Fi에서만 사용할 수 있어요.</p>
+      <p>첫 연결은 휴대폰에서 인증서 이름과 지문을 확인한 뒤 직접 신뢰해 주세요. 신뢰 설정은 해당 기기 전체에 적용돼요.</p>
+      <button class="primary" id="prepareMobile">음성 연결 QR 표시</button>`:`
+      <p>${window.isSecureContext?'기기의 마이크와 음성 인식 권한을 확인하세요. iPhone·iPad에서는 Safari에서 열고 Siri를 켜 주세요.':'일반 HTTP 주소에서는 마이크를 시작할 수 없어요. 노트북에서 설정 → 폰 · iPad 마이크를 여세요.'}</p>
+      <p>노트북의 인증서 QR을 스캔하고 지문을 대조한 후 설치하세요. 그다음 음성용 주소를 Safari에서 열고 기존 아이콘 대신 홈 화면에 다시 추가해 주세요.</p>
+      ${valid?`<a class="btn primary" href="${safe(link)}">신뢰 설정 후 음성 화면 열기</a>`:''}
+      <button class="soft" id="voiceKeyboard">키보드 받아쓰기 사용</button>`);
+    const keyboard=document.getElementById('voiceKeyboard');
+    if(keyboard)keyboard.onclick=()=>{sheet.close();document.body.classList.remove('solo');document.getElementById('input').focus()};
+    const go=document.getElementById('prepareMobile');
+    if(!go)return;
+    go.onclick=async()=>{
+      go.disabled=true;
+      go.textContent='등록한 집 Wi-Fi를 확인하고 있어요…';
+      try{
+        const result=await api('mobile-voice',{op:'setup'});
+        if(!go.isConnected||!sheet.open)return;
+        const until=new Date(result.expires).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
+        modal('모바일 음성 연결',`
+          <section class="voiceCard"><strong>1. 인증서 받기 · ${safe(until)}까지</strong>
+            <img class="qr" src="${safe(result.certificateQr)}" alt="인증서 다운로드 QR">
+            <p>iPhone·iPad 카메라로 스캔한 뒤 Safari에서 여세요. 다운로드한 프로파일의 이름과 SHA-256 지문이 아래와 모두 일치할 때만 설치하세요.</p>
+            <b>${safe(result.name)}</b><code class="fingerprint">${safe(result.fingerprint)}</code>
+          </section>
+          <section class="voiceCard"><strong>2. 이 인증서만 신뢰하기</strong>
+            <p>설정 → 프로파일이 다운로드됨 → 설치 후 설정 → 일반 → 정보 → 인증서 신뢰 설정에서 위 이름 하나만 켜세요. 기기 전체에 적용됩니다. 지문이 다르거나 확인할 수 없으면 진행하지 마세요.</p>
+          </section>
+          <section class="voiceCard"><strong>3. 팡팡이 열기</strong>
+            <img class="qr" src="${safe(result.qr)}" alt="팡팡이 HTTPS 주소 QR">
+            <code class="fingerprint">${safe(result.url)}</code>
+            <p>두 번째 QR로 열고 인증서 경고가 없는지 확인하세요. 홈 화면에 새로 추가한 뒤 팡팡이를 누르고 마이크와 음성 인식을 허용하세요. 개인 작업은 기기 연결에서 코드를 다시 받을 수 있어요.</p>
+          </section>
+          <p>이미 설치했다면 3번부터 시작하세요. 만료된 다운로드 QR은 새로 발급할 수 있어요.</p>
+          ${button('mobileVoice','연결 안내로 돌아가기','ChevronLeft','soft')}`);
+      }catch(error){if(go.isConnected){go.disabled=false;go.textContent='다시 시도';notify(error.message)}}
+    };
+  }
+  return {picker,setup};
+}

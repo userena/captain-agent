@@ -1,4 +1,4 @@
-import { stripWakeWord } from './korean.mjs';
+import { stripWakeWord } from './wake-word.mjs';
 // No browser or network access here. The caller passes only a validated task
 // to the user's connected computer-use session.
 function videoLink(input) {

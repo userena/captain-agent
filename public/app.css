@@ -376,3 +376,15 @@ body.solo{height:100dvh;background:radial-gradient(ellipse at 50% 45%,#fff5fd 0%
   .bar .brand{font-size:clamp(18px,5.7vw,27px);white-space:nowrap}
   #speechLanguage{min-width:40px;padding:0 7px;font-size:12px}
 }
+
+.voiceCard{display:grid;gap:11px;padding:17px;border-radius:20px;border:1px solid #f2cee5;background:linear-gradient(145deg,#fffafd,#fff0fa)}
+.voiceCard small{color:var(--muted)}
+.voiceCard select{width:100%;max-width:100%;min-width:0}
+.voiceCard label,.voiceCard{min-width:0}
+.fingerprint{font:600 13px/1.55 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all}
+#character{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.stage[data-mood=listening] #character{filter:drop-shadow(0 0 14px #ffb0df)}
+.solo .stage.wakeOnly #character:before{background:#ece6ff;box-shadow:0 0 55px 10px #cfacff}
+.solo #calendarAlert{display:none}
+html:fullscreen body.solo,html:-webkit-full-screen body.solo{width:100%;height:100%}
+@media(prefers-reduced-motion:reduce){.solo .stage #character:before{animation:none!important}}

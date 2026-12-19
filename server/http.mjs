@@ -21,6 +21,8 @@ const publicFiles = {
   '/lab.js':'text/javascript',
   '/developer.js':'text/javascript',
   '/speech.js':'text/javascript',
+  '/voice-controls.js':'text/javascript',
+  '/wake-word.mjs':'text/javascript',
   '/icons.js':'text/javascript',
   '/app.css':'text/css',
   '/avatar.js':'text/javascript',
@@ -57,7 +59,7 @@ export async function readAvatar(classic, read=readFile) {
   return null;
 }
 
-export function handler({network, verifyHome, access, getService, monitor, routines, calendar, companion, saveConfig, openWifi, stopWifi, wifiStatus,
+export function handler({network, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, saveConfig, openWifi, stopWifi, wifiStatus,
   automatic = () => false, avatar = readAvatar}) {
   const owner = !network;
   const host = network?.address || '127.0.0.1';
@@ -89,6 +91,15 @@ export function handler({network, verifyHome, access, getService, monitor, routi
       const path=req.url;
       const paired = () => access.verify(req.headers.cookie, address, secure);
       const allowed = () => owner || paired() || automatic();
+      if(req.method==='GET' && path.startsWith('/mobile-voice/')){
+        if(owner||secure||req.socket.localPort!==4377||!mobileVoice?.certificate(path)||!await verifyHome(true))
+          return fail(404,'인증서 전송 기간을 확인해 주세요.');
+        const bytes=mobileVoice.certificate(path);
+        if(!bytes)return fail(404,'PC에서 음성 연결을 다시 열어 주세요.');
+        res.writeHead(200,{'Content-Type':'application/x-x509-ca-cert','Content-Length':bytes.length,
+          'Content-Disposition':'attachment; filename="Captain-Agent-Voice.cer"'});
+        return res.end(bytes);
+      }
       if (!owner && path.startsWith('/api/')) {
         const bucket=rates.get(address);
         if (!bucket || bucket.end<Date.now()) rates.set(address,{end:Date.now()+60000, n:1});
@@ -165,15 +176,20 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         return fail(403, privateAction);
       }
       switch (path) {
+        case '/api/mobile-voice':
+          if(!owner || data.op!=='setup' || !mobileVoice)return fail(403,'노트북에서만 설정할 수 있어요.');
+          return reply(200,await mobileVoice.setup());
         case '/api/state': {
           const state = await getService({guest}).snapshot(owner);
           if (owner) return reply(200,{...state,owner,wifi:wifiStatus()});
           if (!allowed()) return fail(401,'연결이 해제됐어요.');
+          const voiceUrl=!secure&&mobileVoice?.url();
+          const voiceLink=voiceUrl?{voiceUrl}:{};
           if (!paired()) {
-            return reply(200,{owner,auto:true,paired:false,devices:state.devices,
+            return reply(200,{owner,auto:true,paired:false,...voiceLink,devices:state.devices,
               codex:false,dot:'',dotUrl:'https://chatgpt.com/dots'});
           }
-          return reply(200,{...state,owner,...(automatic() && {auto:true,paired:true})});
+          return reply(200,{...state,owner,...voiceLink,...(automatic() && {auto:true,paired:true})});
         }
         case '/api/agents':
           return reply(200,await getService().team(data));

@@ -1,5 +1,6 @@
 import {createCalendar} from './calendar.mjs';
 import {createCompanion} from './companion.mjs';
+import {createMobileVoice} from './mobile-voice.mjs';
 import {createRoutines} from './routines.mjs';
 import {routineHandlers} from './routine-handlers.mjs';
 import { randomUUID } from 'node:crypto';
@@ -102,6 +103,13 @@ export function createRuntime({
   let active = null;
   let opening = false;
   let epoch = 0;
+  const mobileVoice=createMobileVoice({
+    directory,bind,verify:binding=>verifyHome(true,binding),
+    getBinding(){
+      try{return trusted&&active?.identity===trusted&&matches(current(),active.network)?active:null}
+      catch{return null}
+    },
+  });
 
   function close() {
     epoch++;
@@ -109,6 +117,7 @@ export function createRuntime({
     companion.reset();
     const previous = active;
     active = null;
+    mobileVoice.close();
     if (!previous) return;
     clearInterval(previous.timer);
     previous.cancel.abort();
@@ -126,7 +135,9 @@ export function createRuntime({
   }
 
   function wifiStatus() {
-    return { url: active?.url || '', count: access.count(), trusted: !!trusted, ...(auto && { auto }) };
+    const voiceUrl=mobileVoice.url();
+    return { url: active?.url || '', count: access.count(), trusted: !!trusted, ...(auto && { auto }),
+      ...(voiceUrl&&{voiceUrl}) };
   }
 
   async function verifyHome(fresh = true, binding = active) {
@@ -215,9 +226,9 @@ export function createRuntime({
         const tls = key || cert ? { key, cert } : null;
         if (tls && (!key?.length || !cert?.length)) throw new Error('Wi-Fi 인증서와 키 파일을 모두 확인해 주세요.');
         const url = `${tls ? 'https' : 'http'}://${network.address}:${port}/`;
-        const binding = { network, url, checked: Date.now(), cancel: new AbortController(), guard:powerGuard() };
+        const binding = { network, identity, url, checked: Date.now(), cancel: new AbortController(), guard:powerGuard() };
         const handle = handler({
-          network, access, monitor, routines, calendar, companion, getService, verifyHome: fresh => verifyHome(fresh, binding),
+          network, access, monitor, routines, calendar, companion, mobileVoice, getService, verifyHome: fresh => verifyHome(fresh, binding),
           automatic: () => auto && active === binding,
         });
         const server = await bind({ network, port, tls, handle });
@@ -233,9 +244,12 @@ export function createRuntime({
           throw error;
         }
         active = binding;
+        binding.handle = handle;
         binding.server = server;
         binding.timer = setInterval(() => verifyHome(true, binding), 15000);
         binding.timer.unref();
+        await mobileVoice.restore();
+        if (active !== binding) throw new Error(homeError);
       }
       if (!manual) return;
       const { url } = active;
@@ -261,7 +275,7 @@ export function createRuntime({
   }
 
   return {
-    monitor, routines, calendar, companion, maintain: () => storage.maintain(),
+    monitor, routines, calendar, companion, mobileVoice, maintain: () => storage.maintain(),
     access, verifyHome, getService, saveConfig, wifiStatus, stopWifi, resumeWifi, close,
     openWifi: options => activate(true, options),
   };

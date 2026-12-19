@@ -1,3 +1,6 @@
+import { conversationalText, stripWakeWord, wakeAnswer } from './wake-word.mjs';
+export { stripWakeWord };
+
 const compact = text => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
 const reply = message => ({ reply: message });
 const kinds = {
@@ -93,6 +96,7 @@ function pcAction(body, addressed) {
 // Match whole conversational turns only. Device names, quoted instructions
 // and explicit handoffs must not turn into gestures.
 const smallTalk = [
+  [/^(?:(?:너|넌|너는)(?:누구야|누구니|누구세요)|누구야|(?:너(?:의)?|네|니)?이름(?:이|은)?(?:뭐야|뭐니|뭐예요|뭔가요|알려줘))$/, 'nod', '저는 팡팡이예요!'],
   [/^(?:안녕(?:하세요|하세용)?|반가워요?|하이|좋은아침|잘잤어(?:요)?)$/, 'wave', '안녕하세요! 만나서 반가워요.'],
   [/^(?:지금)?(?:뭐해요?|뭐하니|뭐하고있어(?:요)?|뭐하는중이야|뭐하냐)$/, 'wave', '방금 불러 주셔서 손 흔들고 있어요.'],
   [/^(?:이리|여기|이쪽으로)(?:좀)?와(?:봐|줘|주세요)?$/, 'wave', '저 여기 있어요! 반갑게 손 흔들고 있어요.'],
@@ -105,7 +109,7 @@ const smallTalk = [
 ];
 
 function friendlyReply(input) {
-  const phrase = compact(input).replace(/[.!?~。…]+$/u, '').replace(/[,!~]?캡틴(?:아|이(?:야)?)?$/, '');
+  const phrase = compact(conversationalText(input)).replace(/[.!?~。…]+$/u, '');
   const match = smallTalk.find(([pattern]) => pattern.test(phrase));
   if (match) return { reply: match[2], motion: match[1] };
 
@@ -136,21 +140,15 @@ function localAnswer(command, devices) {
   return null;
 }
 
-export function stripWakeWord(text) {
-  return text.trim().replace(/^(?:캡\s*틴(?:\s*에이전트)?|(?:hey\s+)?captain(?:[ -]?agent)?)(?:아|이(?:야)?|\s+아(?=[\s,，:~!?.]|$)|(?=[\s,，:~!?.]|$))[\s,，:~!?.]*/iu, '');
-}
-
 export function parseKorean(text, devices = []) {
   if (typeof text !== 'string' || !text.trim()) return null;
   const input = stripWakeWord(text);
+  if (!input) return wakeAnswer(text);
   // An explicit handoff wins over local parsing. Preserve the original payload.
   const route = /^\/?(닷|도트|dot|코덱스|codex)(?:에게|한테|으로|로|아|야)?(?:\s*[:,：，]\s*|\s+|$)([\s\S]*)$/i.exec(input);
   if (route) {
     const name = /^(?:코덱스|codex)$/i.test(route[1]) ? 'codex' : 'dot';
     return route[2].trim() ? { route: name, text: route[2].trim() } : reply('전달할 내용도 말해 주세요.');
-  }
-  if (!input || /^(?:캡틴|captain)[.!?~。…]*$/u.test(compact(input))) {
-    return { reply: '네, 듣고 있어요!', motion: 'nod' };
   }
   const command = compact(input)
     .replace(/[.!?~。…]+$/u, '')

@@ -125,13 +125,52 @@ async function portrait(blob) {
   return imageFrom(src);
 }
 
-export function createAvatar({ mount, stage, notify, onMood }) {
+// Keep the browser's actual voice object private. Identifiers are scoped to
+// the language picker and remain stable when the OS reorders its voice list.
+function installed(list,locale) {
+  if (!['ko-KR','en-US'].includes(locale)) return [];
+  const family=locale.slice(0,2);
+  const unique=new Map();
+  for (const voice of list) {
+    if (voice?.localService!==true || typeof voice.lang!=='string') continue;
+    let lang;
+    try { [lang]=Intl.getCanonicalLocales(voice.lang.trim().replaceAll('_','-')); }
+    catch { continue; }
+    if (lang?.split('-')[0]!==family) continue;
+    const name=voice.name?.trim() || (family==='ko'?'한국어 기본 음성':'English voice');
+    const id=voice.voiceURI?.trim() || lang+'/'+name;
+    const rank=(lang===locale?0:2)+(voice.default?0:1);
+    if (!unique.has(id)||rank<unique.get(id).rank) unique.set(id,{id,name,lang,voice,rank});
+  }
+  const choices=[...unique.values()].sort((a,b)=>a.rank-b.rank);
+  const counts=new Map();
+  for (const item of choices) {
+    const key=item.lang+'/'+item.name;
+    const number=(counts.get(key)||0)+1;
+    counts.set(key,number);
+    if(number>1)item.name+=' ('+number+')';
+  }
+  return choices;
+}
+
+export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () => '' }) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   canvas.setAttribute('aria-hidden', 'true');
   // A few browsers enumerate voices asynchronously on the first request.
   try { window.speechSynthesis?.getVoices(); } catch { /* Check again on playback. */ }
+  function voices(locale) {
+    try {
+      return installed(window.speechSynthesis.getVoices(),locale).map(({id,name,lang})=>({id,name,lang}));
+    } catch { return []; }
+  }
+  function choose(list,locale) {
+    const choices=installed(list,locale);
+    let id;
+    try { id=voiceChoice(locale); } catch { /* Local preferences may be unavailable. */ }
+    return choices.find(item=>item.id===id) || choices[0];
+  }
   const portraits = new Map();
   const pilot = {naturalWidth:512,naturalHeight:512};
   const builtin = url => imageFrom(url).catch(() => pilot);
@@ -244,7 +283,40 @@ export function createAvatar({ mount, stage, notify, onMood }) {
     if (next === 'happy' || next === 'error') revert = setTimeout(() => set('idle'), 2100);
   }
 
+  let priming,prepared=false;
+  function endPreparation(cancel=false) {
+    if(!priming)return;
+    const {timer,synth}=priming;
+    priming=null;
+    clearTimeout(timer);
+    if(cancel)try{synth.cancel()}catch{/* Playback is optional. */}
+  }
+  // Called only from a user gesture enabling speech. Do not queue any text
+  // until there is an explicit local voice, including for this silent request.
+  function prepareVoice(locale='ko-KR') {
+    if(prepared||priming||voice)return true;
+    try {
+      const synth=window.speechSynthesis;
+      if(!synth||synth.speaking||synth.pending||synth.paused)return false;
+      const choice=choose(synth.getVoices(),locale);
+      if(!choice)return false;
+      const utterance=new window.SpeechSynthesisUtterance(' ');
+      utterance.voice=choice.voice;
+      utterance.lang=choice.lang;
+      utterance.volume=0;
+      utterance.onend=()=>{
+        if(priming?.utterance!==utterance)return;
+        prepared=true;
+        endPreparation();
+      };
+      utterance.onerror=()=>{if(priming?.utterance===utterance)endPreparation()};
+      priming={synth,utterance,timer:setTimeout(()=>endPreparation(true),750)};
+      synth.speak(utterance);
+      return true;
+    } catch { endPreparation(); return false; }
+  }
   function speak(text, done) {
+    endPreparation(true);
     cancelVoice();
     if (!text?.trim()) {
       set('idle');
@@ -252,6 +324,7 @@ export function createAvatar({ mount, stage, notify, onMood }) {
       return;
     }
     const english=!/[가-힣]/.test(text)&&/[a-z]/i.test(text);
+    const locale=english?'en-US':'ko-KR';
     const current = {};
     voice = current;
     const fail = () => {
@@ -261,24 +334,31 @@ export function createAvatar({ mount, stage, notify, onMood }) {
       done?.(false);
     };
     function start() {
-      if (voice !== current) return;
+      if (voice !== current || current.utterance) return;
       try {
         const synth = window.speechSynthesis;
-        const voices = synth.getVoices();
-        const match=english?/^en(?:[-_]|$)/i:/^ko(?:[-_]|$)/i;
-        const selected = voices.find(v => match.test(v.lang) && v.localService);
-        if (!voices.length && !current.detach) {
-          synth.addEventListener('voiceschanged', start);
-          current.detach = () => synth.removeEventListener('voiceschanged', start);
-          current.timer = setTimeout(fail, 1800);
+        const list = synth.getVoices();
+        const selected = choose(list,locale);
+        if (!selected && (!list.length || current.detach)) {
+          if (!current.detach) {
+            synth.addEventListener?.('voiceschanged', start);
+            current.detach = () => {
+              synth.removeEventListener?.('voiceschanged', start);
+              clearTimeout(current.retry);
+            };
+            current.timer = setTimeout(fail, 1800);
+          }
+          // Some browsers emit multiple partial lists or omit voiceschanged.
+          clearTimeout(current.retry);
+          current.retry=setTimeout(start,150);
           return;
         }
         if (!selected) return fail();
         current.detach?.();
         clearTimeout(current.timer);
         const utterance = new window.SpeechSynthesisUtterance(text.trim());
-        utterance.voice = selected;
-        utterance.lang = selected.lang.replace('_','-');
+        utterance.voice = selected.voice;
+        utterance.lang = selected.lang;
         utterance.pitch = 1.08;
         utterance.rate = 1;
         utterance.onboundary=()=>{if(voice===current)lastWord=Date.now()};
@@ -286,6 +366,7 @@ export function createAvatar({ mount, stage, notify, onMood }) {
           if (voice !== current) return;
           clearTimeout(current.timer);
           voice = null;
+          prepared=true;
           set('happy');
           done?.(true);
         };
@@ -355,7 +436,7 @@ export function createAvatar({ mount, stage, notify, onMood }) {
   }
 
   return {
-    set, speak, react, stop: () => set('idle'),
+    set, speak, voices, prepareVoice, react, stop: () => { endPreparation(true); set('idle'); },
     load: url => enqueue(() => load(url)),
     custom: (file, slot = 'idle') => enqueue(() => custom(file, slot)),
     reset: (slot = 'idle') => enqueue(() => reset(slot)),

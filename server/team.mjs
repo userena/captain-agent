@@ -1,9 +1,10 @@
 import {randomBytes} from 'node:crypto';
 import {wrapPrompt} from './replies.mjs';
+import {stripWakeWord} from './wake-word.mjs';
 
 export function teamIntent(text){
   if(typeof text!=='string')return null;
-  const clean=text.trim().replace(/^(?:캡\s*틴(?:아|이야)?|captain(?:[-\s]*agent)?)[\s,，:~!?.]*/iu,'');
+  const clean=stripWakeWord(text);
   const match=/^(?:(?:코덱스|codex)\s*)?(?:하네스|(?:서브\s*)?에이전트(?:들|팀)?|작업\s*팀)(?:에게|한테|에|보고|으로|로|을|를|이|가)?[\s,:]*(.*)$/isu.exec(clean);
   if(!match)return null;
   const task=match[1].trim();

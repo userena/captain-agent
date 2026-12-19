@@ -9,13 +9,14 @@ import { createDatabase } from './database.mjs';
 import { createLab } from './lab.mjs';
 import { labIntent } from './lab-intent.mjs';
 import { createAccountTurn } from './account.mjs';
+import { stripWakeWord } from './wake-word.mjs';
 
 export function studioIntent(text,aws) {
-  const request=text.replace(/^(?:캡틴(?:아|이야)?|captain(?:[ -]?agent)?)[\s,，]*/i,'').trim();
+  const request=stripWakeWord(text);
   const short=voiceKey(request);
   if (/^(?:서버(?:이상|감시|경보|상태)|이상징후|디도스|ddos|해킹시도|요금폭증|보안알림|보안상태|서비스감시|경보)(?:를|을|내역|기록|상태)?(?:알려|열어|확인해|보여)?(?:줘|주세요)?$/.test(short))return {panel:'monitor'};
   if (/(?:토론|회의)(?:방|장)?(?:을|해|하자|시작|열|들어|만들|보여|$)/.test(short) && !/유튜브/.test(short)) {
-    const topic=request.replace(/^(?:제미나이|캡틴|captain(?:[ -]?agent)?|클로드|gemini|claude|ai)(?:(?:랑|와|과|이랑|하고)?[\s,]*(?:제미나이|캡틴|captain(?:[ -]?agent)?|클로드|gemini|claude))*(?:랑|와|과|이랑|하고)?\s*(?:같이|함께)?\s*/i,'')
+    const topic=request.replace(/^(?:제미나이|팡\s*팡(?:\s*이)?|pang[ -]?pang|캡틴|captain(?:[ -]?agent)?|클로드|gemini|claude|ai)(?:(?:랑|와|과|이랑|하고)?[\s,]*(?:제미나이|팡\s*팡(?:\s*이)?|pang[ -]?pang|캡틴|captain(?:[ -]?agent)?|클로드|gemini|claude))*(?:랑|와|과|이랑|하고)?\s*(?:같이|함께)?\s*/i,'')
       .replace(/(?:에\s*대해(?:서)?|으로|로|을|를)?\s*(?:토론|회의)(?:방|장)?.*$/,'').trim();
     return {panel:'debate',task:{topic:topic.slice(0,1000)}};
   }

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const names = { pang:'캡틴', gemini:'Gemini', claude:'Claude' };
+const names = { pang:'팡팡이', gemini:'Gemini', claude:'Claude' };
 const validText = (v, max) => typeof v === 'string' && v.trim() && v.length <= max &&
   !/[\0-\x08\x0b\x0c\x0e-\x1f]/.test(v);
 const phases = { opening:'주장과 근거, 예상되는 단점을 제안하세요.',
@@ -131,7 +131,7 @@ export function createDiscussion({models,ask,account,configure,saveReport=()=>{}
             !Object.hasOwn(names,key)||!['manual','auto','account'].includes(mode)||
             (mode==='account' && (key==='pang'||!account||!available.account?.ready))||
             (mode==='auto'&&!available[key==='pang'?'codex':key]?.ready))) {
-        throw new Error('캡틴과 함께할 참여자와 연결 방식을 확인해 주세요.');
+        throw new Error('팡팡이와 함께할 참여자와 연결 방식을 확인해 주세요.');
       }
       const plan=[];
       for (const phase of ['opening','challenge'].slice(0,rounds)) {

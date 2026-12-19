@@ -1,3 +1,5 @@
+import {stripWakeWord} from './wake-word.mjs';
+
 // The parser can emit only fixed operation, provider, distribution and suite
 // names. Never forward a fragment of a spoken request as a test command.
 const suites = [
@@ -29,7 +31,10 @@ function operation(body) {
 
 export function labIntent(text) {
   if (typeof text !== 'string' || !text.trim() || text.length > 300 || /[\r\n]/.test(text)) return null;
-  let body = text.normalize('NFKC').trim().toLowerCase()
+  const input = text.normalize('NFKC').trim();
+  const request = stripWakeWord(input);
+  const called = request !== input;
+  let body = request.toLowerCase()
     .replace(/node\.js/g, 'nodejs').replace(/node\s+--test/g, 'nodetest')
     .replace(/python3?\s+-m\s+(pytest|unittest)/g, '$1')
     .replace(/go\s+test\s+\.\/\.{3}/g, 'gotest')
@@ -37,12 +42,10 @@ export function labIntent(text) {
     .replace(/[.!?~。…]+$/, '').replace(/[\s,:]/gu, '');
   if (!/^[가-힣a-z0-9]+$/.test(body)) return null;
   const intent = {};
-  const called = /^(?:캡틴(?:아|이야)?|captain(?:agent)?)/.exec(body);
-  if (called) body = body.slice(called[0].length);
   const providers = [];
-  body = body.replace(/(?:ask|tell|using|with|use)?(코덱스|codex|제미나이|제미니|gemini|클로드|claude|캡틴|captain(?:agent)?)(?:에게|한테|보고|으로|로|가|이|to)?/g, (_, name) => {
+  body = body.replace(/(?:ask|tell|using|with|use)?(코덱스|codex|제미나이|제미니|gemini|클로드|claude|팡팡이?|pangpang|캡틴|captain(?:agent)?)(?:에게|한테|보고|으로|로|가|이|to)?/g, (_, name) => {
     providers.push(/코덱스|codex/.test(name) ? 'codex' : /클로드|claude/.test(name) ? 'claude' :
-      /캡틴|captain/.test(name) ? 'pang' : 'gemini');
+      /팡팡|pangpang|캡틴|captain/.test(name) ? 'pang' : 'gemini');
     return '';
   });
   if (providers.length > 1) return null;

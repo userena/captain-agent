@@ -15,7 +15,13 @@ function fixture(t) {
   const instances = [];
   t.after(() => {
     for (const runtime of instances) runtime.close();
-    for (const name of readdirSync(directory)) unlinkSync(join(directory, name));
+    for (const name of readdirSync(directory)) {
+      const path=join(directory,name);
+      if(name==='mobile-voice'){
+        for(const file of readdirSync(path))unlinkSync(join(path,file));
+        rmdirSync(path);
+      }else unlinkSync(path);
+    }
     rmdirSync(directory);
   });
   function start(options = {}) {
@@ -106,10 +112,62 @@ test('missing identity and incomplete TLS credentials fail closed', async t => {
   assert.equal(env.bound.length, 0);
   writeFileSync(join(directory, 'tls.crt'), 'mock-cert');
   assert.equal((await instance.openWifi()).url, 'https://192.168.9.8:4377/');
+  await assert.rejects(instance.mobileVoice.setup(),/HTTPS/);
+  assert.equal(instance.mobileVoice.url(),'https://192.168.9.8:4377/');
+  assert.equal(env.bound.length,1);
   assert.equal(env.bound[0].tls.key.toString(), 'mock-key');
   env.network = { ...home, address: '192.168.9.11' };
   assert.equal(await instance.verifyHome(false), false);
   assert.equal(env.bound[0].closed, true);
+});
+
+test('a second HTTPS listener shares the trusted handler and restores without disclosing a stale certificate link',async t=>{
+  const {start,env}=fixture(t);
+  const runtime=start();
+  await assert.rejects(runtime.mobileVoice.setup(),/Wi-Fi/);
+  const primary=await runtime.openWifi();
+  assert.equal(env.bound.length,1);
+  const response=await runtime.mobileVoice.setup();
+  const path=new URL(response.certificateUrl).pathname;
+  assert.ok(Buffer.isBuffer(runtime.mobileVoice.certificate(path)));
+  assert.equal(response.url,'https://192.168.9.8:4378/');
+  assert.equal(runtime.wifiStatus().url,primary.url);
+  assert.equal(runtime.wifiStatus().voiceUrl,response.url);
+  assert.deepEqual(env.bound.map(b=>b.port),[4377,4378]);
+  assert.equal(env.bound[0].tls,null);
+  assert.equal(env.bound[0].handle,env.bound[1].handle);
+  const cookie=runtime.access.pair(primary.code,client,false);
+  assert.ok(cookie);
+  runtime.close();
+  assert.ok(env.bound.every(b=>b.closed));
+  assert.equal(runtime.mobileVoice.url(),'');
+  assert.equal(runtime.mobileVoice.certificate(path),null);
+  const restored=start();
+  assert.equal((await restored.resumeWifi()).voiceUrl,response.url);
+  assert.deepEqual(env.bound.map(b=>b.port),[4377,4378,4377,4378]);
+  assert.equal(restored.mobileVoice.certificate(path),null);
+  assert.equal(restored.access.verify(cookie,client,false),true);
+  const fresh=await restored.mobileVoice.setup();
+  assert.equal(fresh.fingerprint,response.fingerprint);
+  env.profile='c'.repeat(64);
+  assert.equal(await restored.verifyHome(true),false);
+  assert.ok(env.bound.every(b=>b.closed));
+  assert.equal(restored.mobileVoice.certificate(new URL(fresh.certificateUrl).pathname),null);
+});
+
+test('a busy auxiliary port never disrupts the original pairing or its HTTP listener',async t=>{
+  const {start}=fixture(t);
+  let mainClosed=false;
+  const runtime=start({bind:async({port})=>{
+    if(port===4378)throw new Error('busy');
+    return {close(){mainClosed=true}};
+  }});
+  const {url,code}=await runtime.openWifi();
+  await assert.rejects(runtime.mobileVoice.setup(),/4378/);
+  assert.equal(runtime.wifiStatus().url,url);
+  assert.equal(runtime.mobileVoice.url(),'');
+  assert.equal(mainClosed,false);
+  assert.ok(runtime.access.pair(code,client,false));
 });
 
 test('a Wi-Fi or access mode change retires outstanding pairing codes',async t=>{

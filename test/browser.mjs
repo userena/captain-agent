@@ -30,9 +30,14 @@ try {
       start(){window.mic=this}
       stop(){} abort(){}
     };
-    window.speechSynthesis.getVoices=()=>[{lang:'ko-KR',localService:true}];
+    window.speechSynthesis.getVoices=()=>[
+      {lang:'ko-KR',name:'기본',voiceURI:'ko1',localService:true},
+      {lang:'ko-KR',name:'두 번째',voiceURI:'ko2',localService:true},
+      {lang:'en-US',name:'Local',voiceURI:'en1',localService:true},
+      {lang:'ko-KR',name:'Remote',voiceURI:'ko3',localService:false}
+    ];
     window.SpeechSynthesisUtterance=class Utterance{constructor(text){this.text=text}};
-    window.speechSynthesis.speak=u=>{window.spoken=u.text;setTimeout(()=>u.onend?.(),1000)};
+    window.speechSynthesis.speak=u=>{window.spoken=u.text;window.synthVoice=u.voice?.voiceURI;setTimeout(()=>u.onend?.(),1000)};
   });
   await page.goto(origin);
   const $=query=>page.locator(query);
@@ -53,21 +58,31 @@ try {
   }
   const reveal=()=>page.mouse.click(6,6);
   await page.setViewportSize({width:390,height:844});
-  await click('캡틴과 음성 대화');
+  await click('팡팡이와 음성 대화');
   assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
   const speak=async text=>page.evaluate(t=>{const r=[{transcript:t}];r.isFinal=true;window.mic.onresult({results:[r]})},text);
   await page.evaluate(()=>window.mic.onspeechstart());
   assert.equal(await $('#stage').getAttribute('data-gesture'),'hear');
-  await speak('캡틴아');
+  await speak('팡팡이');
+  await page.waitForFunction(()=>window.spoken?.includes('팡팡이'));
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.gesture==='nod');
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  for(let i=0;i<3;i++){
+    await page.waitForTimeout(510);
+    await page.evaluate(()=>window.mic.onerror({error:'no-speech'}));
+    await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  }
+  assert.ok(await $('#stage.wakeOnly').count());
+  await $('#character').tap();
+  assert.equal(await $('#stage.wakeOnly').count(),0);
+  assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
   await speak('춤춰 줘');
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.gesture==='dance');
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
   await speak('하트 보내 줘');
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.gesture==='heart');
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
-  await speak('캡틴아, 컴퓨터 상태 알려 줘');
+  await speak('팡팡이, 컴퓨터 상태 알려 줘');
   await page.waitForFunction(()=>window.spoken?.includes('GiB'));
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
   await speak('그만 들어');
@@ -87,11 +102,24 @@ try {
   assert.equal(await $('#input').inputValue(),'Check my computer status');
   await $('#input').fill('');
   await $('#speechLanguage').click();
-  await click('캡틴과 인사하기');
-  assert.match(await page.evaluate(()=>window.spoken),/안녕하세요/);
+  await click('설정');
+  await click('팡팡이 목소리');
+  assert.equal(await $('#koChoice option').count(),3);
+  await $('#koChoice').selectOption('ko2');
+  await click('한국어 미리 듣기');
+  assert.equal(await page.evaluate(()=>window.synthVoice),'ko2');
+  await click('닫기');
+  await click('팡팡이와 음성 대화');
+  assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
+  await speak('팡팡아');
+  await page.waitForFunction(()=>window.spoken?.includes('듣고 있어요'));
+  assert.equal(await page.evaluate(()=>window.synthVoice),'ko2');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  await speak('팡팡이 그만 들어');
+  assert.equal(await $('#stage').getAttribute('data-mood'),'idle');
   await click('한국어 음성 입력');
   assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
-  await page.evaluate(()=>{const result=[{transcript:'캡틴아, 컴퓨터 상태 알려 줘!'}];result.isFinal=true;window.mic.onresult({results:[result]})});
+  await page.evaluate(()=>{const result=[{transcript:'팡팡이, 컴퓨터 상태 알려 줘!'}];result.isFinal=true;window.mic.onresult({results:[result]})});
   assert.match(await $('#input').inputValue(),/컴퓨터 상태/);
   await click('전송');
   await page.getByText(/메모리.*GiB/).waitFor();
@@ -225,12 +253,19 @@ try {
   await click('설정');
   await click('고화질 캐릭터로 바꾸기');
   await page.waitForFunction(()=>localStorage.getItem('pang.classic')==='false');
-  await click('캐릭터 전체 화면');
-  await click('캡틴과 음성 대화');
+  await click('팡팡이만 전체 화면');
+  await click('팡팡이와 음성 대화');
   await $('.avatar img').waitFor();
   await speak('컴퓨터 꺼 줘');
   await click('취소');
   await $('.avatar canvas').waitFor();
+  await page.goto(origin+'/#voice');
+  await $('#prepareMobile').waitFor();
+  await click('닫기');
+  await page.goto(origin+'/#voices');
+  await $('#koChoice').waitFor();
+  assert.equal(await $('#koChoice').inputValue(),'ko2');
+  await click('닫기');
   assert.deepEqual(errors,[]);
   console.log('10 viewports, active sprite, storage, Korean speech doubles, Windows status, history, Dot draft, configuration and removal passed.');
 }finally{
