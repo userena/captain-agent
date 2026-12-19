@@ -54,7 +54,8 @@ h1{font-size:clamp(29px,3.48vw,48px);font-weight:880;letter-spacing:-.055em;line
 #mic,#send{border-radius:50%;width:48px;height:48px;flex:none;color:#df217f;padding:0}
 #mic svg,#send svg{width:25px;height:25px;stroke-width:2.4}
 #send{color:white}
-#mic.listening{background:#ffe6f3;animation:pulse .9s infinite alternate}
+#mic.listening{background:#ffe6f3;box-shadow:0 0 0 3px #ed57952b}
+#mic.listening svg{animation:pulse .9s infinite alternate}
 .chips{gap:8px;margin:16px 0 0}
 .chips button{min-height:35px;min-width:35px;border-radius:22px;padding:0 13px;color:#76254e;font-size:14px;background:#ffffff8c;border:1px solid #ffffffde;font-weight:650}
 .chips button:last-child{padding:0}

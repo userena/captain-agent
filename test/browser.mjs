@@ -28,7 +28,7 @@ try {
   await page.addInitScript(()=>{
     window.SpeechRecognition=class Recognition {
       start(){window.mic=this}
-      stop(){} abort(){}
+      stop(){this.stopped=true} abort(){this.stopped=true}
     };
     window.speechSynthesis.getVoices=()=>[
       {lang:'ko-KR',name:'기본',voiceURI:'ko1',localService:true},
@@ -37,7 +37,11 @@ try {
       {lang:'ko-KR',name:'Remote',voiceURI:'ko3',localService:false}
     ];
     window.SpeechSynthesisUtterance=class Utterance{constructor(text){this.text=text}};
-    window.speechSynthesis.speak=u=>{window.spoken=u.text;window.synthVoice=u.voice?.voiceURI;setTimeout(()=>u.onend?.(),1000)};
+    window.speechSynthesis.speak=u=>{
+      window.spoken=u.text;window.synthVoice=u.voice?.voiceURI;
+      if(window.holdVoice&&u.text.trim())window.heldVoice=u;
+      else setTimeout(()=>u.onend?.(),1000);
+    };
   });
   await page.goto(origin);
   const $=query=>page.locator(query);
@@ -63,6 +67,15 @@ try {
   const speak=async text=>page.evaluate(t=>{const r=[{transcript:t}];r.isFinal=true;window.mic.onresult({results:[r]})},text);
   await page.evaluate(()=>window.mic.onspeechstart());
   assert.equal(await $('#stage').getAttribute('data-gesture'),'hear');
+  // Tapping mid-utterance must keep the current recognition session alive.
+  const rememberMic=()=>page.evaluate(()=>{window.savedMic=window.mic});
+  const checkMic=async()=>{
+    assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
+    assert.ok(await page.evaluate(()=>window.savedMic===window.mic&&!window.mic.stopped));
+  };
+  await rememberMic();
+  await $('#character').tap();
+  await checkMic();
   await speak('팡팡이');
   await page.waitForFunction(()=>window.spoken?.includes('팡팡이'));
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.gesture==='nod');
@@ -82,6 +95,53 @@ try {
   await speak('하트 보내 줘');
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.gesture==='heart');
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  // Manually end the interrupted reply so even late speech callbacks are covered.
+  await page.evaluate(()=>{window.holdVoice=true});
+  await speak('팡팡이');
+  await page.waitForFunction(()=>window.heldVoice&&document.querySelector('#stage').dataset.mood==='speaking');
+  await $('#character').tap();
+  await rememberMic();
+  await page.evaluate(()=>{window.holdVoice=false;window.heldVoice.onend?.()});
+  await checkMic();
+
+  // A slow PC reply must neither steal a new mic session nor lose its next command.
+  const commands=[],delays=[Promise.withResolvers(),Promise.withResolvers()];
+  const delayedReply=async route=>{
+    const text=route.request().postDataJSON().text;
+    const index=commands.push(text)-1;
+    if(delays[index])await delays[index].promise;
+    await route.fulfill({json:{type:'answer',reply:text+' 완료'}});
+  };
+  await page.route('**/api/command',delayedReply);
+  for(const [i,text] of ['첫 번째 시험','두 번째 시험'].entries()){
+    await Promise.all([page.waitForRequest('**/api/command'),speak(text)]);
+    await $('#character').tap();
+    await rememberMic();
+    await checkMic();
+    if(i===1)await speak('이어서 시험');
+    delays[i].resolve();
+    if(i===0){
+      await page.waitForFunction(()=>!document.querySelector('#send').disabled);
+      await checkMic();
+    }
+  }
+  await page.waitForFunction(()=>window.spoken==='이어서 시험 완료');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  assert.deepEqual(commands,['첫 번째 시험','두 번째 시험','이어서 시험']);
+  // Leaving the conversation must drop any speech still waiting to be sent.
+  const held=Promise.withResolvers();
+  delays[commands.length]=held;
+  await Promise.all([page.waitForRequest('**/api/command'),speak('기다리는 시험')]);
+  await $('#character').tap();
+  await speak('취소할 시험');
+  await $('#character').tap();
+  await speak('그만 들어');
+  held.resolve();
+  await page.waitForFunction(()=>!document.querySelector('#send').disabled);
+  assert.equal(await $('#stage').getAttribute('data-mood'),'idle');
+  assert.deepEqual(commands,['첫 번째 시험','두 번째 시험','이어서 시험','기다리는 시험']);
+  await page.unroute('**/api/command',delayedReply);
+  await $('#character').tap();
   await speak('팡팡이, 컴퓨터 상태 알려 줘');
   await page.waitForFunction(()=>window.spoken?.includes('GiB'));
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
@@ -117,6 +177,13 @@ try {
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
   await speak('팡팡이 그만 들어');
   assert.equal(await $('#stage').getAttribute('data-mood'),'idle');
+  await $('#character').tap();
+  await rememberMic();
+  await $('#character').tap();
+  await checkMic();
+  await click('음성 대화 종료');
+  assert.equal(await $('#stage').getAttribute('data-mood'),'idle');
+  assert.equal(await page.evaluate(()=>window.savedMic.stopped),true);
   await click('한국어 음성 입력');
   assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
   await page.evaluate(()=>{const result=[{transcript:'팡팡이, 컴퓨터 상태 알려 줘!'}];result.isFinal=true;window.mic.onresult({results:[result]})});

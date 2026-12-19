@@ -48,6 +48,44 @@ test('voice permission error or insecure HTTP stops the mic and offers a fallbac
   assert.equal(b.failed.length,1);
 });
 
+test('repeated touches preserve a partial utterance and cancel delayed retries',t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']});
+  const {talk,mics,received,states}=conversation();
+  talk.start();
+  mics[0].speak('팡팡',false);
+  talk.start();talk.start();
+  assert.equal(mics.length,1);
+  assert.deepEqual(states,[true]);
+  mics[0].speak('팡팡아 안녕');
+  assert.deepEqual(received,['팡팡아 안녕']);
+  talk.resume();
+  talk.start();
+  assert.equal(mics.length,2);
+  mics[1].speak('오늘 날씨');
+  t.mock.timers.tick(4000);
+  assert.equal(mics.length,2);
+  assert.deepEqual(received,['팡팡아 안녕','오늘 날씨']);
+  talk.stop();
+});
+
+test('a tap in standby takes the next command directly on the open microphone',t=>{
+  t.mock.timers.enable({apis:['setTimeout','Date']});
+  const {talk,mics,received}=conversation();
+  talk.start();
+  for(let i=0;i<3;i++){
+    t.mock.timers.tick(900);
+    mics[i].onend();
+    t.mock.timers.tick(800);
+  }
+  assert.ok(talk.standby);
+  talk.start();
+  assert.ok(talk.listening&&!talk.standby);
+  assert.equal(mics.length,4);
+  mics[3].speak('내 일정 알려 줘');
+  assert.deepEqual(received,['내 일정 알려 줘']);
+  talk.stop();
+});
+
 test('shutdown is never immediate and tickets expire, cannot be replayed or used early',async()=>{
   let now=0;
   const calls=[];

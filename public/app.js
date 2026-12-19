@@ -77,10 +77,21 @@ function caption(text){
   hint.textContent=text;
   overlayTimer=setTimeout(()=>hint.hidden=true,Math.min(20000,4000+text.length*90));
 }
+// New touches take priority over late replies. Already recognized commands
+// still run in order, with pending ones discarded on any end of the session.
+let voiceTurn=0;
+const waitingForPC=[];
 const talk=createConversation({
   language:()=>locale,
   onHear:()=>avatar.react('hear'),
   onStandby(on){$('#stage').classList.toggle('wakeOnly',on)},
+  onSession(active){
+    if(!active){voiceTurn++;waitingForPC.length=0}
+    const mic=$('#mic'),en=locale==='en-US';
+    mic.innerHTML=svg(active?'MicOff':'Mic');
+    mic.classList.toggle('listening',active);
+    mic.setAttribute('aria-label',active?(en?'End voice conversation':'음성 대화 종료'):(en?'English voice input':'한국어 음성 입력'));
+  },
   onText(text){
     const command=stripWakeWord(text);
     if(!command){
@@ -109,7 +120,12 @@ const talk=createConversation({
       if(phrase.startsWith('설정'))settings();
       return;
     }
-    submit({text});
+    if(busy){
+      waitingForPC.push({text,turn:voiceTurn});
+      avatar.set('thinking');
+      return;
+    }
+    submit({text},false,voiceTurn);
   },
   onState(on){
     $('#character').setAttribute('aria-pressed',on);
@@ -244,13 +260,25 @@ input.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$('#command').requestSubmit()}
 });
 $('#command').onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text){input.focus();return} submit({text},true)};
-async function submit(request,clear=false){
+async function submit(request,clear=false,spokenTurn){
   if(busy)return;
-  speech.cancel();avatar.stop();avatar.set('thinking');
+  if(spokenTurn===undefined&&talk.active)talk.stop();
+  const turn=spokenTurn??voiceTurn;
+  const interrupted=()=>turn!==voiceTurn||document.hidden;
+  if(!interrupted()){speech.cancel();avatar.stop();avatar.set('thinking')}
   if(sheet.open)close();
   busy=true;$('#send').disabled=true;
   try{
     const result=await api('command',request);
+    if(interrupted()){
+      if(clear&&input.value.trim()===request.text)draft('');
+      // Never open a confirmation or speak over the new utterance.
+      const reply=result.reply||'추가 확인이 필요한 요청이에요. 진행하려면 다시 말씀해 주세요.';
+      log(request.text,reply,result.receipt);
+      if(!result.reply&&!document.hidden)(solo()?caption:notify)(reply);
+      if(result.type==='action')refresh(true);
+      return;
+    }
     if(result.type==='confirmShutdown'||result.type==='panel'){
       avatar.set('idle');
       if(clear)draft('');
@@ -266,8 +294,15 @@ async function submit(request,clear=false){
       respond(request.text,result.reply,{receipt:result.receipt,motion:result.motion});
       if(result.type==='action')refresh(true);
     }
-  }catch(e){respond(request.text,e.message,{error:true})}
-  finally{busy=false;$('#send').disabled=false}
+  }catch(e){
+    if(interrupted())log(request.text,e.message);
+    else respond(request.text,e.message,{error:true});
+  }finally{
+    busy=false;$('#send').disabled=false;
+    if(!talk.active||document.hidden||pair.open||sheet.open)waitingForPC.length=0;
+    const next=waitingForPC.shift();
+    if(next)void submit({text:next.text},false,next.turn);
+  }
 }
 const control=(id,action,text,value)=>submit({route:'device',id,action,text,value});
 function pcCommand(key,extra){return submit({route:'device',id:'pc',action:key,text:pcActions[key][0],...extra})}
@@ -556,7 +591,7 @@ async function checkReplies(){
       const reply=replies[h.receipt];
       if(!reply||!history.includes(h))continue;
       history=history.filter(item=>item!==h);
-      if(busy||sheet.open||$('#mic').classList.contains('listening')){
+      if(busy||talk.active||sheet.open||$('#mic').classList.contains('listening')){
         log(h.text,reply);notify('새 답장이 도착했어요. 작업 기록에서 확인하세요.');
       }else respond(h.text,reply);
     }
@@ -577,6 +612,19 @@ async function act(el){
   const [action,arg]=el.dataset.do.split(':');
   if(action==='close')return close();
   if(action==='reveal'){if(held){held=false;return}return reveal()}
+  if(action==='hello'){
+    if(sheet.open||pair.open||document.hidden)return;
+    voiceTurn++;
+    caption('');
+    if(!talk.listening){
+      speech.cancel();avatar.stop();
+      if(voice&&window.isSecureContext)avatar.prepareVoice(locale);
+    }
+    avatar.react('wave');
+    talk.start();
+    return;
+  }
+  if(action==='mic'&&talk.active){talk.stop();avatar.stop();return}
   if(!state)return refresh();
   if(['power','wake','storage','work','aws','organize','youtube','studio','lab','dev','remote','apple','database','reports','debate','models','join','monitor','routines','calendar','companion'].includes(action))return actions[action]();
   switch(action){
@@ -593,13 +641,6 @@ async function act(el){
     case 'voiceChoice':return voiceControls.picker();
     case 'mobileVoice':return voiceControls.setup();
     case 'language':if(sheet.open)close();return changeLanguage(locale==='ko-KR'?'en-US':'ko-KR');
-    case 'hello':
-      if(busy)return;
-      avatar.stop();caption('');
-      if(talk.listening&&!talk.standby){talk.stop();return}
-      speech.cancel();avatar.react('wave');
-      if(voice)avatar.prepareVoice(locale);
-      talk.start();return;
     case 'voice': case 'toggleVoice':
       talk.stop();voice=!voice;save('voice',voice);voiceButton();
       if(voice)avatar.speak('이제 한국어로 답할게요.');else avatar.stop();

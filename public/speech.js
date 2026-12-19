@@ -78,7 +78,7 @@ export function createSpeech({ input, onListening, notify, onHear=()=>{}, langua
 
 // Listening is armed by a user gesture. Stop recognition before speaking or
 // dispatching anything, and ignore late results from an earlier utterance.
-export function createConversation({onText,onState,onFallback,onHear=()=>{},onStandby=()=>{},language=()=> 'ko-KR',windowRef=window}) {
+export function createConversation({onText,onState,onFallback,onHear=()=>{},onStandby=()=>{},onSession=()=>{},language=()=> 'ko-KR',windowRef=window}) {
   let listening, enabled=false, timer, quiet=0, standby=false, shortEnds=0;
   function release(mic){
     if(!mic||mic!==listening)return false;
@@ -87,12 +87,19 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
     try{mic.abort()}catch{}
     return true;
   }
-  function stop(){
-    enabled=false;
+  function resetWait(){
+    clearTimeout(timer);
+    quiet=0;
+    shortEnds=0;
     if(standby)onStandby(false);
     standby=false;
-    clearTimeout(timer);
+  }
+  function stop(){
+    const wasEnabled=enabled;
+    enabled=false;
+    resetWait();
     release(listening);
+    if(wasEnabled)onSession(false);
   }
   function fallback(message){
     stop();
@@ -156,7 +163,13 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
     }catch{fallback('마이크를 시작할 수 없어요. 키보드의 받아쓰기를 이용하세요.')}
   }
   return {
-    start(){stop();quiet=0;shortEnds=0;enabled=true;listen()},
+    start(){
+      // A touch always requests listening. Keep any partial utterance and
+      // leave standby without aborting the browser's existing audio session.
+      resetWait();
+      if(!enabled){enabled=true;onSession(true)}
+      listen();
+    },
     stop,resume,get active(){return enabled},get listening(){return !!listening},get standby(){return standby},
   };
 }
