@@ -1,0 +1,55 @@
+.chips{flex-wrap:wrap}
+@media(max-width:680px){
+  .chips [data-do=status],.chips [data-do=dot]{display:none}
+  .studio .chips button{padding-inline:8px;gap:4px}
+  .studio .chips{gap:4px}
+}
+@media(max-width:360px){.studio .chips button{padding-inline:6px}.studio .chips [data-do=youtube] svg{display:none}}
+#alertShortcut[data-count=new]{background:#bd194f;color:white}
+#monitorPanel summary{display:block;color:#892567;font-weight:750;padding:11px;background:#fff4fa;border-radius:12px;cursor:pointer}
+#monitorPanel summary:before{content:'＋ ';color:#ae488e}
+#monitorPanel details[open]>summary:before{content:'− '}
+#monitorPanel .record{padding:12px 5px;white-space:normal}
+#monitorPanel .alertLog{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+#monitorPanel .warning{display:grid;gap:8px;border-left:5px solid #ea9637;grid-template-columns:minmax(0,1fr)}
+#monitorPanel .warning[data-importance=critical]{border-left-color:#be1949}
+#monitorPanel code{display:block;font-size:12px;word-break:break-all;margin:10px}
+#monitorPanel .studioDevice>div{min-width:0}
+.chips button[data-do=studio],.chips button[data-do=debate]{background:#fff9fe;color:#aa1a64;border-color:#ff91c7}
+#sheet:has(.studioGrid),#sheet:has(#meeting),#sheet:has(#liveRoom){width:min(580px,94vw)}
+.studioDevice{display:flex;align-items:center;gap:14px;background:linear-gradient(115deg,#ffdbef,#f9eaff 65%,#e6eaff);padding:14px 18px;border-radius:22px;box-shadow:inset 0 2px 2px #fff}
+.studioDevice svg{width:28px;height:28px;color:#a51a65}
+.studioDevice svg:last-child{margin-left:auto;width:20px;color:#7c4caa}
+.studioDevice strong{display:block;font-size:18px}
+.studioDevice small,.studioGrid small{color:#734f67;font-weight:520}
+.studioGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.studioGrid button,.studioCard{flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:6px;text-align:left;border:1px solid #f6cde4;border-radius:20px;padding:15px;background:linear-gradient(#fff,#fff5fb);box-shadow:0 3px 6px #8e38620a}
+.studioGrid button svg{background:#ffe0f0;color:#bc2468;width:36px;height:36px;padding:7px;border-radius:13px}
+.studioGrid button:nth-child(4n+2) svg,.studioGrid button:nth-child(4n+3) svg{background:#e9e3ff;color:#7452b1}
+.studioGrid button:hover{border-color:#eb64ab}
+.studioGrid small,.studioCard small{font-size:13px;line-height:1.4}
+.studioCard small{color:#9f225f;font-weight:700}
+.studioCard p{white-space:pre-wrap;color:#613450}
+.studioCard form{margin-top:14px}
+.member{display:grid;align-items:center;grid-template-columns:100px minmax(0,1fr);gap:6px}
+.member strong:before{content:'';display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:7px;background:radial-gradient(circle at 36% 30%,#fff,#fc75b9 36%,#d52177)}
+.gemini strong:before{background:radial-gradient(circle at 36% 30%,#fff,#859eff 36%,#5349c5)}
+.claude strong:before{background:radial-gradient(circle at 36% 30%,#fff,#ffa477 36%,#db6135)}
+.discussionLog{display:grid;gap:8px;max-height:36dvh;overflow-y:auto;overscroll-behavior:contain}
+.discussionLog:empty{display:none}
+.studioCard.gemini{background:#f6f6ff;border-color:#d7d8ff}
+.studioCard.claude{background:#fff7f0;border-color:#fcd7c4}
+.progressTrack,.turnLinks{display:flex;gap:6px;flex-wrap:wrap}
+.progressTrack i{height:6px;border-radius:6px;background:#f1dce8;flex:1}
+.progressTrack .done{background:linear-gradient(90deg,#f6479b,#bd6ef4)}
+#turnTools summary{cursor:pointer;color:#9e2364;font-weight:650}
+#sheet select,#sheet label{min-width:0}
+#sheet pre.record{font-size:13px;line-height:1.55;padding:12px}
+@media(max-width:510px){
+  .member{grid-template-columns:minmax(0,1fr);gap:0}
+  .studioGrid{gap:7px}
+  .studioGrid button{font-size:14px;padding:11px}
+  .studioGrid small{font-size:12px}
+  .turnLinks .soft{font-size:14px;padding:8px}
+  dialog{padding-inline:16px}
+}

@@ -1,0 +1,240 @@
+import {chromium} from 'playwright-core';
+import {once} from 'node:events';
+import {createServer} from 'node:http';
+import {mkdtemp, mkdir, rm, writeFile, unlink} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import assert from 'node:assert/strict';
+import {createRuntime} from '../server/runtime.mjs';
+import {handler} from '../server/http.mjs';
+
+const directory=await mkdtemp(join(tmpdir(),'pang-app-test-'));
+const env=createRuntime({directory,current:()=>null});
+const server=createServer(handler(env));
+let browser;
+try {
+  await mkdir('test-results',{recursive:true});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const origin='http://127.0.0.1:'+server.address().port;
+  browser=await chromium.launch({channel:process.env.TEST_CHANNEL||'msedge',headless:true});
+  const page=await browser.newPage({viewport:{width:1194,height:834},isMobile:true,hasTouch:true,locale:'ko-KR'});
+  page.setDefaultTimeout(12000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(m.type()==='error')console.error(m.text())});
+  // Isolate the browser tests from the system microphone, speakers and external sites.
+  await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
+  await page.addInitScript(()=>{
+    window.SpeechRecognition=class Recognition {
+      start(){window.mic=this}
+      stop(){} abort(){}
+    };
+    window.speechSynthesis.getVoices=()=>[{lang:'ko-KR',localService:true}];
+    window.SpeechSynthesisUtterance=class Utterance{constructor(text){this.text=text}};
+    window.speechSynthesis.speak=u=>{window.spoken=u.text;setTimeout(()=>u.onend?.(),1000)};
+  });
+  await page.goto(origin);
+  const $=query=>page.locator(query);
+  const click=async name=>page.getByRole('button',{name,exact:true}).click();
+  await $('.avatar canvas').waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  const sizes=[[1194,834],[1024,768],[820,1180],[768,1024],[390,844],[320,630],[412,915],[393,852],[844,390],[1366,1024]];
+  for(const [width,height] of sizes){
+    await page.setViewportSize({width,height});
+    await page.screenshot({path:'test-results/hd-solo-'+width+'.png',animations:'disabled'});
+    const {menu,avatar,scroll}=await page.evaluate(()=>({
+      menu:document.querySelector('header').offsetHeight,
+      avatar:document.querySelector('#character').offsetWidth,
+      scroll:document.documentElement.scrollHeight-innerHeight
+    }));
+    assert.equal(menu,0);assert.ok(avatar>=Math.min(width,height)*.93);
+    assert.equal(scroll,0);
+  }
+  const reveal=()=>page.mouse.click(6,6);
+  await page.setViewportSize({width:390,height:844});
+  await click('캡틴과 음성 대화');
+  assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
+  const speak=async text=>page.evaluate(t=>{const r=[{transcript:t}];r.isFinal=true;window.mic.onresult({results:[r]})},text);
+  await page.evaluate(()=>window.mic.onspeechstart());
+  assert.equal(await $('#stage').getAttribute('data-gesture'),'hear');
+  await speak('캡틴아');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.gesture==='nod');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  await speak('춤춰 줘');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.gesture==='dance');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  await speak('하트 보내 줘');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.gesture==='heart');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  await speak('캡틴아, 컴퓨터 상태 알려 줘');
+  await page.waitForFunction(()=>window.spoken?.includes('GiB'));
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  await speak('그만 들어');
+  assert.equal(await $('#stage').getAttribute('data-mood'),'idle');
+  await reveal();
+  await click('답변 닫기');
+  for (const [width,height] of [[1194,834],[1024,768],[820,1180],[768,1024],[390,844],[320,630],[412,915],[393,852],[844,390],[1366,1024]]){
+    await page.setViewportSize({width,height});
+    await page.screenshot({path:'test-results/hd-app-'+width+'.png',fullPage:true,animations:'disabled'});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), 'overflow '+width);
+  }
+  await page.setViewportSize({width:1024,height:768});
+  await $('#speechLanguage').click();
+  await click('English voice input');
+  assert.equal(await page.evaluate(()=>window.mic.lang),'en-US');
+  await page.evaluate(()=>{const result=[{transcript:'Check my computer status'}];result.isFinal=true;window.mic.onresult({results:[result]})});
+  assert.equal(await $('#input').inputValue(),'Check my computer status');
+  await $('#input').fill('');
+  await $('#speechLanguage').click();
+  await click('캡틴과 인사하기');
+  assert.match(await page.evaluate(()=>window.spoken),/안녕하세요/);
+  await click('한국어 음성 입력');
+  assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
+  await page.evaluate(()=>{const result=[{transcript:'캡틴아, 컴퓨터 상태 알려 줘!'}];result.isFinal=true;window.mic.onresult({results:[result]})});
+  assert.match(await $('#input').inputValue(),/컴퓨터 상태/);
+  await click('전송');
+  await page.getByText(/메모리.*GiB/).waitFor();
+  assert.match(await $('#answer').innerText(),/디스크/);
+  await click('작업 기록');
+  assert.match(await $('#sheetBody').innerText(),/메모리/);
+  await click('닫기');
+  await $('nav [data-do=delegate]').click();
+  await $('#task').fill('한글로 할 일 정리해 줘');
+  await click('Dot에 전달할 내용 보기');
+  const prompt=await $('#prepared').inputValue();
+  assert.match(prompt,/Captain Agent 답장/);
+  assert.equal(await $('#sheet a').getAttribute('href'),'https://chatgpt.com/dots');
+  // Simulate a reply from the connected PC without sending the draft or using the user's clipboard.
+  const id=prompt.match(/([a-f0-9]{32})\.txt/)[1];
+  const answerFile=join('.local','replies',id+'.txt');
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}}));
+  await click('명령 복사');
+  await page.getByText(/복사했어요/).waitFor();
+  await click('닫기');
+  await writeFile(answerFile,'테스트용 답장이 도착했어요.',{flag:'wx'});
+  try{
+    await page.reload();
+    await page.waitForFunction(()=>window.spoken==='테스트용 답장이 도착했어요.');
+    await reveal();
+    await page.getByText('테스트용 답장이 도착했어요.',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.spoken),'테스트용 답장이 도착했어요.');
+  }finally{await unlink(answerFile)}
+  await click('대시보드 보기');
+  await click('기기 추가');
+  await $('#newDevice [name=name]').fill('책상 플러그');
+  await $('#newDevice [name=type]').selectOption('shelly');
+  await $('#newDevice [name=kind]').selectOption('switch');
+  await $('#newDevice [name=ip]').fill('192.168.0.36');
+  await click('기기 등록');
+  await page.getByText('책상 플러그',{exact:true}).click();
+  await click('등록 해제');
+  await click('등록 해제');
+  await page.getByText('책상 플러그',{exact:true}).waitFor({state:'detached'});
+  await click('설정');
+  await $('#custom').setInputFiles('public/icon.png');
+  await $('.avatar img').waitFor();
+  await page.reload();
+  await $('.avatar img').waitFor();
+  await reveal();
+  await click('설정');
+  await click('기본 동작으로 복원');
+  await $('.avatar canvas').waitFor();
+  await click('내 기기');
+  await $('#sheet .rowlist button').first().click();
+  await click('PC 상태 확인');
+  await page.getByText(/메모리.*GiB/).waitFor();
+  await page.setViewportSize({width:393,height:852});
+  await click('홈');
+  // Block any actual power call even if a regression breaks the countdown.
+  await page.route('**/api/command',r=>{
+    const body=r.request().postDataJSON();
+    if(body.ticket||body.confirm){errors.push('Unexpected power action');return r.abort()}
+    if(body.text.includes('꺼')||body.action==='shutdown')return r.fulfill({json:{type:'confirmShutdown',ticket:'fake',seconds:15}});
+    return r.continue();
+  });
+  await $('#input').fill('컴퓨터 꺼 줘');
+  await click('전송');
+  await click('15초 후 종료');
+  await click('종료 취소');
+  await page.getByText('종료를 취소했어요.').waitFor();
+  await page.route('**/api/organize',r=>r.fulfill({json:{items:[{name:'<사진> 1.jpg',folder:'캡틴 정리/사진'}],token:'demo',canUndo:true,reply:'위치 확인'}}));
+  await page.route('**/api/work',r=>r.fulfill({json:{github:'테스트',profile:'test',profiles:['test'],aws:'연결됨',repo:'테스트 폴더',branch:'main',remote:'example/repo',files:[{name:'hello.js',status:'추가'}],canCommit:true,canPush:true,token:'demo',ahead:1}}));
+  await page.route('**/api/storage',r=>r.fulfill({json:{reply:'정리 가능',auto:false,free:2**30,total:2**35,low:true,count:1,bytes:300,token:'demo'}}));
+  await click('바탕화면 정리');
+  await page.getByText('<사진> 1.jpg').waitFor();
+  await click('닫기');
+  await click('저장 공간');
+  await click('1 KiB 정리 검토');
+  await click('닫기');
+  await click('GitHub');
+  await $('input[type=checkbox]').check();
+  await $('[name=message]').fill('첫 작업');
+  await click('선택한 파일 검토');
+  await $('#commit').waitFor();
+  await click('닫기');
+  await click('AWS');await $('#workSettings').waitFor();await click('닫기');
+  await click('설정');
+  await $('#portraitSlot').selectOption('listening');
+  await $('#custom').setInputFiles('public/icon.png');
+  await $('.avatar img').waitFor();
+  await $('.avatar canvas').waitFor();
+  await click('배경색');
+  await click('단색');
+  await click('자정');
+  await click('저장');
+  assert.equal(await page.evaluate(()=>document.body.dataset.bgMode),'solid');
+  await click('설정');
+  await click('배경 그라데이션');
+  await click('그라데이션');
+  await click('별밤');
+  await click('저장');
+  assert.match(await page.evaluate(()=>localStorage.getItem('pang.background')),/7163ce/);
+  await click('유튜브');
+  await $('#mediaRequest input').fill('별이 빛나는 밤');
+  await page.route('**/api/command',r=>{
+    const data=r.request().postDataJSON();
+    if(data.route==='youtube'){
+      assert.equal(data.action,'watch');
+      return r.fulfill({json:{type:'queued',reply:'시험용 대기열'}});
+    }
+    return r.fallback();
+  });
+  await click('재생 요청');
+  await $('#answer').getByText('시험용 대기열').waitFor();
+  await page.route('**/api/state',async r=>{
+    const resp=await r.fetch();
+    return r.fulfill({json:{...await resp.json(),codex:true}});
+  });
+  await page.route('**/api/agents',r=>r.fulfill({json:{live:true,items:[{id:'test',name:'개발',status:'active',canStop:true,turnId:'fake'}],reply:'작업 확인'}}));
+  await page.reload();
+  await $('.avatar canvas').waitFor();
+  await reveal();
+  await click('에이전트');
+  await click('개발에게 지시');
+  await $('#assign textarea').fill('작업을 점검해 줘');
+  await click('전달 전 확인');
+  await $('#teamConfirm').waitFor();
+  await click('돌아가기');
+  await click('개발 작업 중단');
+  await $('#teamConfirm').waitFor();
+  await click('닫기');
+  await click('설정');
+  await click('기존 Dot 원본으로 바꾸기');
+  await page.waitForFunction(()=>localStorage.getItem('pang.classic')==='true');
+  await click('설정');
+  await click('고화질 캐릭터로 바꾸기');
+  await page.waitForFunction(()=>localStorage.getItem('pang.classic')==='false');
+  await click('캐릭터 전체 화면');
+  await click('캡틴과 음성 대화');
+  await $('.avatar img').waitFor();
+  await speak('컴퓨터 꺼 줘');
+  await click('취소');
+  await $('.avatar canvas').waitFor();
+  assert.deepEqual(errors,[]);
+  console.log('10 viewports, active sprite, storage, Korean speech doubles, Windows status, history, Dot draft, configuration and removal passed.');
+}finally{
+  await browser?.close();
+  server.close();env.close();
+  await rm(directory,{recursive:true,force:true});
+}

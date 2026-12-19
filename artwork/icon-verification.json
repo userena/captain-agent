@@ -1,0 +1,27 @@
+{
+  "svg": {
+    "bytes": 1137,
+    "sha256": "caedd985d982dd6e2036084fc336267bf5e4f2bc98bd3970a85c4772c1467dd0"
+  },
+  "raster": {
+    "width": 512,
+    "height": 512,
+    "channels": 4,
+    "sha256": "06093426b4c8eaee93b612cd1eec345d8998e2823fc5a4ad63e602091768c8cf",
+    "alpha": "3b874d3ba46c638fc3094f8e92fb744ca974893873f8885f54e23760f9b6311b"
+  },
+  "pngForAppleTouchIcon": [
+    {
+      "adaptiveFiltering": true,
+      "bytes": 25043,
+      "sha256": "eab97cd19574e70e13793fe39a5ddd2e5f571739f8d50c6140a0fd6aaf2bdedf"
+    },
+    {
+      "adaptiveFiltering": false,
+      "bytes": 25791,
+      "sha256": "242258196ce19cfc28aebf41784e977883feaa686dc22450c00e20d4a92163ad"
+    }
+  ],
+  "selected": 0,
+  "verifiedAgainstRender": true
+}

@@ -1,0 +1,364 @@
+import {drawCaptain} from './captain.js';
+// Classic and high definition portraits share a normalized 512-unit face rig.
+// Draw expressions temporarily on the canvas. Never write to the source image.
+const reactions = {
+  idle: {tilt: 2, lift: 3, period: 2150},
+  listening: {tilt: -8, lift: 5, period: 830},
+  thinking: {tilt: 6, lift: 2, period: 980},
+  speaking: {tilt: 3, lift: 4, period: 420},
+  happy: {tilt: 10, lift: 6, period: 400},
+  error: {tilt: -6, lift: -3, period: 750},
+};
+const slots = Object.keys(reactions);
+// Keep the original single-portrait key for users who already chose a photo.
+const slotKey = slot => slot === 'idle' ? 'pet' : 'pet:' + slot;
+
+const gestures = {
+  nod: [[0,0,0],[0,3,2],[0,-3,-2],[0,1,1],[0,0,0]],
+  wave: [[0,0,0],[-2,-3,-9],[2,-4,10],[-1,-2,-6],[0,0,0]],
+  heart: [[0,0,0],[0,-5,4],[0,1,-4],[0,-4,4],[0,0,0]],
+  dance: [[0,0,0],[-4,-3,-12],[0,1,1],[4,-3,12],[0,1,-1],[-4,-3,-12],[3,-3,10],[0,0,0]],
+  hear: [[0,0,0],[-1,-2,-7],[0,0,-3],[0,0,0]],
+};
+
+function expression(ctx, image, mood, elapsed, beat) {
+  const ratio=image.naturalWidth/512;
+  const blink = elapsed % 3850;
+  const closed = (blink > 3500 && blink < 3650) || (mood === 'happy' && elapsed < 800);
+  if (closed) {
+    // Sample the original plush texture either side of the eye and feather it inward.
+    for (const cx of [205,307]) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(cx,202,33,46,0,0,Math.PI*2);
+      ctx.clip();
+      for (let x=-34; x<34; x++) {
+        ctx.globalAlpha=1;
+        ctx.drawImage(image,(cx-43)*ratio,155*ratio,10*ratio,94*ratio,cx+x,155,1.2,94);
+        ctx.globalAlpha=(x+34)/68;
+        ctx.drawImage(image,(cx+32)*ratio,155*ratio,10*ratio,94*ratio,cx+x,155,1.2,94);
+      }
+      ctx.restore();
+      ctx.strokeStyle='#2d2029';
+      ctx.lineWidth=10;
+      ctx.lineCap='round';
+      ctx.beginPath();
+      ctx.moveTo(cx-19,205);
+      ctx.quadraticCurveTo(cx,mood==='happy'?178:219,cx+19,205);
+      ctx.stroke();
+    }
+  }
+  if(!closed&&mood==='listening'){
+    for(const cx of [205,307]){
+      ctx.fillStyle='rgba(255,247,255,.72)';
+      ctx.beginPath();ctx.ellipse(cx-8,186,5.8,7.1,-.25,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='rgba(255,233,251,.38)';
+      ctx.beginPath();ctx.ellipse(cx+5,195,2.3,2.8,0,0,Math.PI*2);ctx.fill();
+    }
+  }
+  if(mood==='happy'){
+    ctx.strokeStyle='#441627';ctx.lineWidth=5;ctx.lineCap='round';ctx.beginPath();
+    ctx.moveTo(237,254);ctx.quadraticCurveTo(256,274,275,254);ctx.stroke();
+  }
+  if (mood==='speaking') {
+    const open=4+15*Math.abs(Math.sin(elapsed/95)*Math.cos(elapsed/297))+5*beat;
+    ctx.fillStyle='#4a1c31';
+    ctx.beginPath();
+    ctx.ellipse(256,268,22-open*.27,open,0,0,Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle='#ff88aa';
+    ctx.beginPath();
+    ctx.ellipse(256,268+open*.55,10,open*.32,0,0,Math.PI*2);
+    ctx.fill();
+  }
+}
+
+// Only the selected image bytes are stored, in this browser's own origin.
+function portraitStore(operation, slot, blob) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('pangpang-avatar', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('portraits');
+    open.onerror = open.onblocked = () => reject(new Error('이 기기에서 사진을 저장할 수 없어요.'));
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction('portraits', operation === 'get' ? 'readonly' : 'readwrite');
+        const store = tx.objectStore('portraits');
+        if (operation === 'get') {
+          const requests = slots.map(name => [name, store.get(slotKey(name))]);
+          tx.oncomplete = () => resolve(requests.map(([name, request]) => [name, request.result]));
+        } else {
+          if (operation === 'put') store.put(blob, slotKey(slot));
+          else store.delete(slotKey(slot));
+          tx.oncomplete = () => resolve();
+        }
+        tx.onabort = () => reject(tx.error);
+      } catch (err) {
+        reject(err);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
+function imageFrom(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.alt = '';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('이미지를 열 수 없어요. 다른 파일을 골라 주세요.'));
+    img.src = src;
+  });
+}
+
+async function portrait(blob) {
+  if (!(blob instanceof Blob) || !/^image\/(png|gif|webp|jpeg)$/.test(blob.type)) {
+    throw new Error('PNG, GIF, WebP, JPEG 사진을 선택해 주세요.');
+  }
+  const src = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('사진을 읽을 수 없어요.'));
+    reader.readAsDataURL(blob);
+  });
+  return imageFrom(src);
+}
+
+export function createAvatar({ mount, stage, notify, onMood }) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  canvas.setAttribute('aria-hidden', 'true');
+  // A few browsers enumerate voices asynchronously on the first request.
+  try { window.speechSynthesis?.getVoices(); } catch { /* Check again on playback. */ }
+  const portraits = new Map();
+  const pilot = {naturalWidth:512,naturalHeight:512};
+  const builtin = url => imageFrom(url).catch(() => pilot);
+  let image, isDot, assetURL, original;
+  let mood = 'idle', started = 0, nextFrame, revert, bob, voice;
+
+  let gesture, gestureTimer, lastWord=0;
+  function react(kind='nod'){
+    if(motion.matches||document.hidden||!Object.hasOwn(gestures,kind))return;
+    gesture?.cancel();
+    clearTimeout(gestureTimer);
+    const duration=kind==='dance'?2250:kind==='heart'?1250:kind==='hear'?780:900;
+    stage.dataset.gesture=kind;
+    gesture=mount.animate?.(gestures[kind].map(([x,y,r])=>({
+      transform:'translate('+x+'%,'+y+'%) rotate('+r+'deg)',easing:'ease-in-out',
+    })),{duration});
+    gestureTimer=setTimeout(()=>delete stage.dataset.gesture,duration);
+  }
+  function draw() {
+    if (!image || !mount.clientWidth || !mount.clientHeight) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const w = Math.round(mount.clientWidth * dpr);
+    const h = Math.round(mount.clientHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const sw = image.naturalWidth, sh = image.naturalHeight;
+    const scale = Math.min(w / sw, h / sh) * (isDot ? 0.84 : 0.96);
+    const dw = sw * scale, dh = sh * scale;
+    ctx.clearRect(0, 0, w, h);
+    if(image===pilot){
+      ctx.save();
+      ctx.translate((w-dw)/2,(h-dh)/2);
+      ctx.scale(dw/512,dh/512);
+      drawCaptain(ctx,mood,motion.matches?0:Date.now()-started,
+        motion.matches?0:Math.max(0,1-(Date.now()-lastWord)/180));
+      ctx.restore();
+      return;
+    }
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, 0, 0, sw, sh, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    if (isDot && !motion.matches) {
+      ctx.save();
+      ctx.translate((w-dw)/2,(h-dh)/2);
+      ctx.scale(dw/512,dh/512);
+      expression(ctx, image, mood, Date.now()-started, Math.max(0,1-(Date.now()-lastWord)/180));
+      ctx.restore();
+    }
+  }
+
+  function playFrame() {
+    draw();
+    if (!isDot || motion.matches || document.hidden) return;
+    const elapsed=Date.now()-started;
+    const blink=elapsed%3850;
+    const nextBlink=blink<3500?3501-blink:blink<3650?3651-blink:7351-blink;
+    const delay=mood==='speaking'?50:mood==='happy'&&elapsed<800?801-elapsed:nextBlink;
+    nextFrame=setTimeout(playFrame,delay);
+  }
+
+  function play() {
+    clearTimeout(nextFrame);
+    bob?.cancel();
+    started = Date.now();
+    image = portraits.get(mood) ?? portraits.get('idle') ?? original;
+    if (!image) return;
+    isDot = image===original&&image.naturalWidth===image.naturalHeight;
+    if(document.hidden||motion.matches){gesture?.cancel();clearTimeout(gestureTimer);delete stage.dataset.gesture}
+    // An <img> preserves animated GIF/WebP playback. Canvas freezes the first
+    // frame for people who prefer less motion.
+    const node = isDot || motion.matches ? canvas : image;
+    Object.assign(node.style, {
+      display: 'block', minWidth: '0', minHeight: '0', width: '100%', height: '100%', objectFit: 'contain',
+    });
+    if (mount.firstChild !== node) mount.replaceChildren(node);
+    if (node === canvas) playFrame();
+    if (!motion.matches && !document.hidden) {
+      const {tilt,lift,period}=reactions[mood];
+      const start=mood==='idle'?0:-tilt*.6;
+      bob = node.animate?.([
+        {transform:'rotate('+start+'deg)'},
+        {transform:'translateY(-'+Math.abs(lift)+'%) rotate('+tilt+'deg)'}
+      ], { duration: period, iterations: Infinity, direction:'alternate', easing:'ease-in-out' });
+    }
+  }
+
+  motion.addEventListener('change', play);
+  document.addEventListener('visibilitychange', play);
+  new ResizeObserver(() => { if (mount.firstChild === canvas) draw(); }).observe(mount);
+
+  function cancelVoice() {
+    const current = voice;
+    if (!current) return;
+    voice = null;
+    clearTimeout(current.timer);
+    current.detach?.();
+    if (current.utterance) {
+      try { current.synth.cancel(); } catch { /* Speech services can become unavailable. */ }
+    }
+  }
+
+  function set(next) {
+    if (!Object.hasOwn(reactions, next)) return;
+    if (next !== 'speaking') cancelVoice();
+    clearTimeout(revert);
+    stage.dataset.mood = mood = next;
+    onMood(next);
+    play();
+    if (next === 'happy' || next === 'error') revert = setTimeout(() => set('idle'), 2100);
+  }
+
+  function speak(text, done) {
+    cancelVoice();
+    if (!text?.trim()) {
+      set('idle');
+      done?.(false);
+      return;
+    }
+    const english=!/[가-힣]/.test(text)&&/[a-z]/i.test(text);
+    const current = {};
+    voice = current;
+    const fail = () => {
+      if (voice !== current) return;
+      set('happy');
+      notify(english?'English voice playback is unavailable. Read the reply on screen.':'기기에 한국어 음성이 없거나 재생할 수 없어요. 화면에서 답변을 확인해 주세요.');
+      done?.(false);
+    };
+    function start() {
+      if (voice !== current) return;
+      try {
+        const synth = window.speechSynthesis;
+        const voices = synth.getVoices();
+        const match=english?/^en(?:[-_]|$)/i:/^ko(?:[-_]|$)/i;
+        const selected = voices.find(v => match.test(v.lang) && v.localService);
+        if (!voices.length && !current.detach) {
+          synth.addEventListener('voiceschanged', start);
+          current.detach = () => synth.removeEventListener('voiceschanged', start);
+          current.timer = setTimeout(fail, 1800);
+          return;
+        }
+        if (!selected) return fail();
+        current.detach?.();
+        clearTimeout(current.timer);
+        const utterance = new window.SpeechSynthesisUtterance(text.trim());
+        utterance.voice = selected;
+        utterance.lang = selected.lang.replace('_','-');
+        utterance.pitch = 1.08;
+        utterance.rate = 1;
+        utterance.onboundary=()=>{if(voice===current)lastWord=Date.now()};
+        utterance.onend = () => {
+          if (voice !== current) return;
+          clearTimeout(current.timer);
+          voice = null;
+          set('happy');
+          done?.(true);
+        };
+        utterance.onerror = event => {
+          if (voice !== current) return;
+          if (['canceled', 'cancelled', 'interrupted'].includes(event?.error)) return set('idle');
+          fail();
+        };
+        // Keep the utterance alive and recover from a browser that drops callbacks.
+        current.synth = synth;
+        current.utterance = utterance;
+        current.timer = setTimeout(fail, 9000);
+        utterance.onstart = () => {
+          if (voice !== current) return;
+          clearTimeout(current.timer);
+          current.timer = setTimeout(fail, 9000 + 500 * text.length);
+        };
+        set('speaking');
+        synth.speak(utterance);
+      } catch { fail(); }
+    }
+    start();
+  }
+
+  async function load(url) {
+    if (!['/api/avatar','/api/avatar-classic'].includes(url)) throw new Error('등록된 캐릭터 주소를 확인해 주세요.');
+    assetURL = url;
+    const saved = await portraitStore('get').catch(() => null);
+    if (saved) {
+      const restored = await Promise.all(saved.map(async ([slot, blob]) =>
+        [slot, blob && await portrait(blob).catch(() => null)]));
+      portraits.clear();
+      for (const [slot, img] of restored) if (img) portraits.set(slot, img);
+    }
+    if (!portraits.has('idle')) original = await builtin(url);
+    play();
+  }
+
+  async function custom(file, slot) {
+    if (!slots.includes(slot)) throw new Error('캐릭터를 표시할 상황을 선택해 주세요.');
+    const img = await portrait(file);
+    try {
+      await portraitStore('put', slot, file.slice(0, file.size, file.type));
+    } catch {
+      notify('사진을 저장할 수 없어 이번에만 표시해요.');
+    }
+    portraits.set(slot, img);
+    play();
+  }
+
+  async function reset(slot) {
+    if (!slots.includes(slot)) throw new Error('초기화할 상황을 선택해 주세요.');
+    if (!assetURL) throw new Error('먼저 PC에 연결해 주세요.');
+    if (slot === 'idle') original = await builtin(assetURL);
+    await portraitStore('delete', slot).catch(() => notify('이 기기에서 저장한 사진을 지우지 못했어요.'));
+    portraits.delete(slot);
+    play();
+  }
+
+  // Preserve the order of quick successive choices, including changes made
+  // while saved portraits are still loading from IndexedDB.
+  let pending = Promise.resolve();
+  function enqueue(work) {
+    const task = pending.then(work);
+    pending = task.catch(() => {});
+    return task;
+  }
+
+  return {
+    set, speak, react, stop: () => set('idle'),
+    load: url => enqueue(() => load(url)),
+    custom: (file, slot = 'idle') => enqueue(() => custom(file, slot)),
+    reset: (slot = 'idle') => enqueue(() => reset(slot)),
+    status: () => slots.filter(slot => portraits.has(slot)),
+  };
+}

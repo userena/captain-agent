@@ -1,0 +1,268 @@
+import {createCalendar} from './calendar.mjs';
+import {createCompanion} from './companion.mjs';
+import {createRoutines} from './routines.mjs';
+import {routineHandlers} from './routine-handlers.mjs';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import QRCode from 'qrcode';
+import { powerGuard, wakeInfo } from './power.mjs';
+import { createWork } from './work.mjs';
+import { createStudio } from './studio.mjs';
+import { createMonitor } from './monitor.mjs';
+import { createPush } from './push.mjs';
+import { createOrganizer } from './organize.mjs';
+import { createStorage } from './storage.mjs';
+import { createAccess } from './access.mjs';
+import { assistant, defaults, updatePreferences, validatePreferences, queueCommand } from './assistant.mjs';
+import { createDevices } from './devices.mjs';
+import { handler } from './http.mjs';
+import { isNeighbor, wifiIdentity, wifiNetwork } from './network.mjs';
+
+export const port = 4377;
+const homeError = '집 Wi-Fi 연결을 확인한 뒤 PC에서 다시 연결해 주세요.';
+const matches = (a, b) => !!a && !!b && a.name === b.name && a.mac === b.mac &&
+  a.address === b.address && a.netmask === b.netmask;
+
+function optionalFile(path) {
+  try { return readFileSync(path); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function readJSON(path, fallback) {
+  const bytes = optionalFile(path);
+  return bytes === null ? fallback : JSON.parse(bytes.toString().replace(/^\uFEFF/, ''));
+}
+
+function writeJSON(path, data) {
+  const temporary = path + '.' + randomUUID() + '.tmp';
+  writeFileSync(temporary, JSON.stringify(data, null, 2), { flag: 'wx', mode: 0o600, flush: true });
+  try { renameSync(temporary, path); }
+  catch (error) {
+    unlinkSync(temporary);
+    throw error;
+  }
+}
+
+async function listen({ network, port, tls, handle }) {
+  const server = tls ? createSecureServer(tls, handle) : createServer(handle);
+  server.listen(port, network.address);
+  await once(server, 'listening');
+  return server;
+}
+
+export function createRuntime({
+  directory = fileURLToPath(new URL('../.local/', import.meta.url)),
+  cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
+} = {}) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const organize = createOrganizer({dataDir:directory});
+  const storage = createStorage({dataDir:directory});
+  const ownerGuard = powerGuard();
+  const preferencesFile = join(directory, 'preferences.json');
+  const accessFile = join(directory, 'access.json');
+  let prefs = validatePreferences({ ...defaults, ...readJSON(preferencesFile, {}) });
+  const push=createPush({dataDir:directory});
+  const monitor=createMonitor({dataDir:directory,getProfile:()=>prefs.profile,readJSON,writeJSON,push,storage});
+  const calendar=createCalendar({dataDir:directory,readJSON,writeJSON});
+  const companion=createCompanion();
+  const routines=createRoutines({dataDir:directory,readJSON,writeJSON,
+    handlers:routineHandlers({monitor,storage,list:()=>getService().team({op:'list'})})});
+  const agentFile=join(directory,'agent-profiles.json');
+  const agentPrefs={
+    get(thread,id){return readJSON(agentFile,{})[thread]?.[id]},
+    set(thread,id,profile){
+      if(thread!==prefs.thread)throw new Error('연결한 대화가 변경됐어요.');
+      const next=readJSON(agentFile,{});
+      next[thread]??={};
+      next[thread][id]=profile;
+      writeJSON(agentFile,next);
+    }
+  };
+  const studio = createStudio({dataDir:directory,getRepo:()=>prefs.repo,cli,fetchImpl,readJSON,writeJSON,
+    getProfile:()=>prefs.profile,canQueue:()=>!!prefs.thread,queue:request=>queueCommand(cli,prefs.thread,request)});
+  let work = createWork({repo:prefs.repo??'',profile:prefs.profile??''});
+  const saved = readJSON(accessFile, {});
+  let trusted = typeof saved?.identity==='string' && /^[a-f0-9]{64}$/.test(saved.identity) ? saved.identity : null;
+  let auto = !!trusted && saved.auto === true;
+  let sessions = trusted ? saved.sessions ?? [] : [];
+  function save(next, automatic = auto) {
+    writeJSON(accessFile, { identity: trusted, sessions: next, auto: automatic });
+    sessions = next;
+    auto = automatic;
+  }
+  const access = createAccess({ saved: sessions, save });
+  let active = null;
+  let opening = false;
+  let epoch = 0;
+
+  function close() {
+    epoch++;
+    access.cancelCode();
+    companion.reset();
+    const previous = active;
+    active = null;
+    if (!previous) return;
+    clearInterval(previous.timer);
+    previous.cancel.abort();
+    previous.server.close();
+    previous.server.closeAllConnections?.();
+  }
+
+  function stopWifi() {
+    close();
+    trusted = null;
+    auto = false;
+    access.revoke();
+    push.revoke();
+    return { ok: true };
+  }
+
+  function wifiStatus() {
+    return { url: active?.url || '', count: access.count(), trusted: !!trusted, ...(auto && { auto }) };
+  }
+
+  async function verifyHome(fresh = true, binding = active) {
+    if (!binding || active !== binding) return false;
+    let ok = false;
+    try {
+      if (matches(current(), binding.network)) {
+        if (!fresh && Date.now() - binding.checked < 10000) return true;
+        // Overlapping pair and command requests share one running Windows query.
+        // After it settles the next command always launches a fresh query.
+        binding.probe ??= Promise.resolve(identify(binding.network))
+          .finally(() => { binding.probe = null; });
+        const identity = await binding.probe;
+        ok = !!identity && identity === trusted && matches(current(), binding.network);
+      }
+    } catch { /* Losing access to the adapter is a disconnect. */ }
+    if (active !== binding) return false;
+    if (ok) binding.checked = Date.now();
+    else close();
+    return ok;
+  }
+
+  // Also guard requests from the PC. Never send hub credentials to an address
+  // on another network after roaming, even if it reuses the same private IPs.
+  function getService({ guest = false, caller = 'owner', authorized = () => true } = {}) {
+    const binding = active;
+    const selected = prefs;
+    const requireHome = async () => {
+      if (!await verifyHome(true,binding) || !authorized() || selected!==prefs) throw new Error(homeError);
+    };
+    const guard = request => {
+      if (caller==='owner' && !guest) return ownerGuard(request);
+      if (!binding || active!==binding || (guest && !auto)) throw new Error(homeError);
+      return binding.guard(request,caller);
+    };
+    const devices = createDevices(prefs, (url, options) => {
+      const host = new URL(url).hostname;
+      if (!authorized() || selected!==prefs || !binding || active !== binding || !matches(current(), binding.network) ||
+          (host !== '127.0.0.1' && !isNeighbor(host, binding.network))) throw new Error(homeError);
+      return fetchImpl(url, { ...options, signal: AbortSignal.any([options.signal, binding.cancel.signal]) });
+    }, requireHome);
+    // A guest service has no queue capability, even if an intent parser changes.
+    return assistant({ prefs, guard, guest, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+      queue: async () => { throw new Error('개인 명령은 PC에서 받은 코드로 연결해 주세요.'); },
+    }), devices: {
+      catalog: devices.catalog,
+      async list() {
+        const catalog = devices.catalog();
+        return catalog.length && await verifyHome(true, binding) ? devices.list() : catalog;
+      },
+      async run(...args) {
+        await requireHome();
+        return devices.run(...args);
+      },
+    } });
+  }
+
+  function saveConfig(data) {
+    const next = updatePreferences(prefs, data);
+    const nextWork = data.type==='work' ? createWork({repo:next.repo,profile:next.profile}) : work;
+    writeJSON(preferencesFile, next);
+    work = nextWork;
+    prefs = next;
+    return { ok: true };
+  }
+
+  async function activate(manual, options = {}) {
+    if (['auto', 'code'].some(key => Object.hasOwn(options, key) && typeof options[key] !== 'boolean')) {
+      throw new Error('연결 옵션을 확인해 주세요.');
+    }
+    if (opening) throw new Error('Wi-Fi 연결을 확인하고 있어요. 잠시 후 다시 시도해 주세요.');
+    opening = true;
+    const start = epoch;
+    try {
+      if (active && !await verifyHome(true)) throw new Error(homeError);
+      if (!active) {
+        const network = current();
+        const identity = network && await identify(network);
+        if (typeof identity!=='string' || !/^[a-f0-9]{64}$/.test(identity) ||
+            start !== epoch || !matches(network, current())) throw new Error(homeError);
+        if (trusted && identity !== trusted) {
+          throw new Error('저장한 집 Wi-Fi와 달라요. 집을 변경하려면 먼저 연결을 해제해 주세요.');
+        }
+        const key = optionalFile(join(directory, 'tls.key'));
+        const cert = optionalFile(join(directory, 'tls.crt'));
+        const tls = key || cert ? { key, cert } : null;
+        if (tls && (!key?.length || !cert?.length)) throw new Error('Wi-Fi 인증서와 키 파일을 모두 확인해 주세요.');
+        const url = `${tls ? 'https' : 'http'}://${network.address}:${port}/`;
+        const binding = { network, url, checked: Date.now(), cancel: new AbortController(), guard:powerGuard() };
+        const handle = handler({
+          network, access, monitor, routines, calendar, companion, getService, verifyHome: fresh => verifyHome(fresh, binding),
+          automatic: () => auto && active === binding,
+        });
+        const server = await bind({ network, port, tls, handle });
+        try {
+          if (start !== epoch || !matches(network, current())) throw new Error(homeError);
+          if (!trusted) {
+            writeJSON(accessFile, { identity, sessions: [], auto: false });
+            trusted = identity;
+          }
+        } catch (error) {
+          server.close();
+          server.closeAllConnections?.();
+          throw error;
+        }
+        active = binding;
+        binding.server = server;
+        binding.timer = setInterval(() => verifyHome(true, binding), 15000);
+        binding.timer.unref();
+      }
+      if (!manual) return;
+      const { url } = active;
+      const qr = await QRCode.toDataURL(url, { width: 288, margin: 4, errorCorrectionLevel: 'M' });
+      if (start !== epoch || !active) throw new Error(homeError);
+      if (Object.hasOwn(options, 'auto') && options.auto !== auto) {
+        save(sessions, options.auto);
+        access.cancelCode();
+        active.guard=powerGuard();
+      }
+      return auto && options.code !== true ? { url, qr, auto } : { url, qr, ...access.issue() };
+    } finally {
+      opening = false;
+    }
+  }
+
+  async function resumeWifi() {
+    if (trusted) {
+      try { await activate(false); }
+      catch { /* Local controls remain available when the saved home is unavailable. */ }
+    }
+    return wifiStatus();
+  }
+
+  return {
+    monitor, routines, calendar, companion, maintain: () => storage.maintain(),
+    access, verifyHome, getService, saveConfig, wifiStatus, stopWifi, resumeWifi, close,
+    openWifi: options => activate(true, options),
+  };
+}

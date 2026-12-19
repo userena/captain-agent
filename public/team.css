@@ -1,0 +1,60 @@
+#sheet:has(#agentBoard){width:min(820px,95vw);background:linear-gradient(170deg,#fff8fc 0%,#ffedf8 45%,#f1edff)}
+#agentBoard{gap:13px}
+.agentLead,.agentPreview{display:flex;align-items:center;gap:18px;padding:9px 20px;border:2px solid white;border-radius:28px;box-shadow:0 5px 14px #a45f941c,inset 0 -5px 13px #fbb3d25c;background:radial-gradient(circle at 95% -45%,#fffbff 0,transparent 60%),linear-gradient(105deg,#fbd0e9 0%,#ffe9f4 42%,#d9ccff);position:relative}
+.agentLead img{width:90px;height:90px;object-fit:contain;filter:drop-shadow(0 7px 5px #c55a9344)}
+.agentLead:before{content:"✦";color:#fff;text-shadow:0 2px 2px #ee8fbd;position:absolute;left:17px;top:13px;font-size:22px}
+.agentLead small{font:14px Racing,sans-serif;letter-spacing:.08em;color:#c12975}
+.agentLead strong,.agentPreview strong{display:block;font-weight:900;font-size:24px;line-height:1.12}
+.agentLead span{font-size:14px;color:#713863}
+.agentLead button{margin-left:auto;background:#ffffffa8;color:#9a4b8b}
+.agentSwitch{display:flex;align-items:center;gap:6px}
+.agentSwitch button{min-height:38px;background:#fff9;color:#864f76;border:1px solid #f7d2ea;border-radius:24px;font-size:14px}
+.agentSwitch button[aria-pressed=true]{background:#502448;color:white;border-color:transparent}
+.agentSwitch small{margin-left:auto;color:#7d5278;font-size:13px}
+#agentList{display:grid;gap:12px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#agentList>p{grid-column:1/-1;text-align:center;padding:12px}
+.rose{--tint:#ff70ae;--outline:#c1327c;--light:#ffedf5}
+.lilac{--tint:#ac91ff;--outline:#8354cc;--light:#f2edff}
+.sky{--tint:#6dc5ff;--outline:#3279ca;--light:#e7f6ff}
+.mint{--tint:#5cdaca;--outline:#198b87;--light:#e0fffa}
+.peach{--tint:#ffa573;--outline:#c65a39;--light:#fff2e4}
+.agentCard{padding:9px;position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;background:linear-gradient(168deg,var(--light),white 68%);border-radius:24px;border:2px solid #fff;box-shadow:0 6px 13px #93548d17,0 2px #ce99bc42;overflow:hidden}
+.agentCard .editAgent{display:flex;flex-direction:column;gap:3px;width:100%;padding:7px 0;flex:1;justify-content:flex-start;overflow-wrap:anywhere}
+.editAgent>svg{position:absolute;right:14px;top:14px;width:17px;height:17px;color:#82517a}
+.editAgent strong{font-size:18px;line-height:1.25;max-width:100%}
+.editAgent small{font-size:13px;color:#7e5571;font-weight:550;max-width:100%}
+.buddy{display:block;width:60px;height:50px;border-radius:46% 46% 37% 37%;margin:10px auto 7px;position:relative;background:radial-gradient(ellipse at 30% 7%,#fffe,transparent 40%),linear-gradient(153deg,var(--tint) 55%,var(--outline));box-shadow:0 2px 0 var(--outline),inset 0 0 0 2px #ffffffaa,0 5px 7px #69316225}
+.buddy:before{content:'';position:absolute;width:10px;height:10px;left:25px;top:-10px;border-radius:50%;background:radial-gradient(circle at 35% 30%,white,var(--tint) 50%,var(--outline));box-shadow:0 5px 0 -3px var(--outline)}
+.buddy i{position:absolute;inset:14px 8px 9px;border-radius:16px;background:linear-gradient(#674861,#321631);box-shadow:0 2px 0 #fff9,inset 0 3px #28112360}
+.buddy i:before{content:'';position:absolute;top:8px;left:11px;width:5px;height:11px;background:white;box-shadow:17px 0 white;border-radius:6px;animation:agentBlink 5s infinite}
+.agentCard:nth-child(even) .buddy i:before{animation-delay:-2s}
+.buddy:after{content:'';position:absolute;left:-4px;top:21px;width:6px;height:15px;border-radius:4px;background:var(--tint);box-shadow:62px 0 var(--tint)}
+@keyframes agentBlink{0%,92%,97%,100%{transform:scaleY(1)}94%{transform:scaleY(.1)}}
+.agentPhase{font-size:12px;color:#754b69;display:flex;align-items:center;gap:6px;padding:3px 10px;border-radius:15px;background:#f6eef5}
+.agentPhase:before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.agentPhase.online{color:#057363;background:#d5f8eb}
+.agentPhase.done{color:#5f42af;background:#efeaff}
+.agentCard>div{display:flex;width:100%;gap:5px;flex-wrap:wrap}
+.agentCard>div button{flex:auto;min-height:39px;background:var(--light);color:#532b4c;font-size:14px;padding:6px}
+.agentCard>div button svg{width:16px}
+.agentCard>div button+button{color:#a2224c;background:#ffedf1}
+#assign{padding:18px;background:#ffffffbf;border-radius:22px;border:1px solid white}
+#teamStatus{font-size:13px}
+.agentPreview .buddy{margin:8px 0}
+.agentColors{display:flex;gap:12px;justify-content:center}
+.agentColors button{width:42px;padding:0;border-radius:50%;background:linear-gradient(145deg,var(--light),var(--tint) 65%,var(--outline));color:white}
+.agentColors [aria-pressed=false] svg{visibility:hidden}
+.agentColors [aria-pressed=true]{outline:2px solid var(--outline);outline-offset:3px}
+@media(max-width:580px){
+  #agentList{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .agentLead{padding:6px 10px;gap:10px}
+  .agentLead img{width:68px;height:68px}
+  .agentLead strong{font-size:21px}
+  .agentSwitch button{font-size:13px;min-width:39px;padding:0 9px}
+  .agentSwitch small,.agentLead span{font-size:12px}
+  .editAgent strong{font-size:16px}
+  .editAgent>svg{right:7px;top:9px;width:15px}
+  .agentCard{border-radius:19px;padding:4px}
+  .agentColors{gap:9px}
+}
+@media(prefers-reduced-motion:reduce){.buddy i:before{animation:none}}

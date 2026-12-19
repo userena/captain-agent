@@ -1,0 +1,147 @@
+// One utterance edits the draft. Sending always stays with the user.
+export function createSpeech({ input, onListening, notify, onHear=()=>{}, language=()=> 'ko-KR', windowRef = window }) {
+  let active;
+
+  function fallback(reason = '음성 인식을 사용할 수 없어요.') {
+    input.focus();
+    notify(reason + ' 키보드의 마이크로 받아쓰기를 해보세요.');
+  }
+
+  function finish(mic) {
+    if (mic !== active) return false;
+    active = null;
+    input.removeEventListener('input', cancel);
+    onListening(false);
+    return true;
+  }
+
+  function cancel() {
+    const mic = active;
+    if (!mic) return;
+    finish(mic); // Ignore any late results and abort notifications.
+    try { mic.abort(); } catch { /* The browser may already have stopped. */ }
+  }
+
+  function toggle() {
+    if (active) {
+      // A tap on the listening button asks for a final result before stopping.
+      try { active.stop(); } catch { cancel(); }
+      return;
+    }
+    const Recognition = windowRef.SpeechRecognition ?? windowRef.webkitSpeechRecognition;
+    if (!Recognition || windowRef.isSecureContext === false) return fallback();
+
+    const draft = input.value;
+    try {
+      const mic = new Recognition();
+      mic.lang = language()==='en-US'?'en-US':'ko-KR';
+      mic.continuous = false;
+      mic.interimResults = false;
+      mic.onspeechstart=()=>{if(active===mic)onHear()};
+      mic.onresult = ({ results }) => {
+        if (mic !== active) return;
+        const text = Array.from(results)
+          .filter(result => result.isFinal)
+          .map(result => result[0].transcript.trim()).join(' ').trim();
+        if (!text) return;
+        finish(mic);
+        if (input.value !== draft) return;
+        const value = draft + (draft && !/\s$/.test(draft) ? ' ' : '') + text;
+        if (input.maxLength >= 0 && value.length > input.maxLength) {
+          notify('입력할 수 있는 길이를 넘었어요. 조금 더 짧게 말해 주세요.');
+          return;
+        }
+        input.value = value;
+        input.dispatchEvent(new windowRef.Event('input', { bubbles: true }));
+      };
+      mic.onerror = ({ error }) => {
+        if (!finish(mic)) return;
+        fallback(error === 'not-allowed' ? '마이크 접근이 허용되지 않았어요.' : undefined);
+      };
+      mic.onend = () => {
+        if (finish(mic)) fallback('목소리를 듣지 못했어요.');
+      };
+      active = mic;
+      input.addEventListener('input', cancel);
+      onListening(true);
+      mic.start();
+    } catch {
+      cancel();
+      fallback();
+    }
+  }
+
+  return { toggle, cancel };
+}
+
+// Listening is armed by a user gesture. Stop recognition before speaking or
+// dispatching anything, and ignore late results from an earlier utterance.
+export function createConversation({onText,onState,onFallback,onHear=()=>{},language=()=> 'ko-KR',windowRef=window}) {
+  let listening, enabled=false, timer, quiet=0;
+  function release(mic){
+    if(!mic||mic!==listening)return false;
+    listening=null;
+    onState(false);
+    try{mic.abort()}catch{}
+    return true;
+  }
+  function stop(){
+    enabled=false;
+    clearTimeout(timer);
+    release(listening);
+  }
+  function fallback(message){
+    stop();
+    onFallback(message);
+  }
+  function resume(delay=380){
+    if(!enabled||listening)return;
+    clearTimeout(timer);
+    timer=setTimeout(listen,delay);
+  }
+  function silence(){
+    if(++quiet>=3)return stop();
+    resume(600);
+  }
+  function listen(){
+    if(!enabled||listening)return;
+    const Recognition=windowRef.SpeechRecognition??windowRef.webkitSpeechRecognition;
+    if(!windowRef.isSecureContext)return fallback('이 주소에서는 마이크를 바로 쓸 수 없어요. 키보드 받아쓰기 또는 PC의 음성 연결 설정을 사용하세요.');
+    if(!Recognition)return fallback('이 브라우저는 음성 인식을 지원하지 않아요. 키보드 마이크로 받아쓰세요.');
+    try{
+      const mic=new Recognition();
+      listening=mic;
+      mic.lang=language()==='en-US'?'en-US':'ko-KR';
+      mic.continuous=false;
+      mic.interimResults=true;
+      let reacted=false;
+      const hearing=()=>{
+        if(listening!==mic||reacted)return;
+        reacted=true;onHear();
+      };
+      mic.onspeechstart=hearing;
+      mic.onresult=e=>{
+        if(listening!==mic)return;
+        hearing();
+        const text=Array.from(e.results).filter(r=>r.isFinal).map(r=>r[0].transcript.trim()).join(' ').trim();
+        if(!text||!release(mic))return;
+        quiet=0;
+        if(/^(?:(?:캡틴(?:아|이야)?|(?:hey )?captain(?: agent)?)[,， ]*)?(?:듣기\s*(?:멈춰|종료|그만)|그만\s*들어|대화\s*종료|잘\s*자|stop listening|end conversation|good night)[.!?~ ]*$/i.test(text))return stop();
+        if(text.length>1400)return fallback('조금 더 짧게 말씀해 주세요.');
+        onText(text);
+      };
+      mic.onerror=e=>{
+        if(!release(mic))return;
+        if(e.error==='no-speech')return silence();
+        fallback(e.error==='not-allowed'?'마이크 권한을 확인해 주세요.':'인식이 중단됐어요. 캡틴을 다시 누르거나 키보드로 받아쓰세요.');
+      };
+      mic.onend=()=>{if(release(mic))silence()};
+      mic.start();
+      if(listening===mic)onState(true);
+    }catch{fallback('마이크를 시작할 수 없어요. 키보드의 받아쓰기를 이용하세요.')}
+  }
+  return {
+    start(){stop();quiet=0;enabled=true;listen()},
+    stop,resume,get active(){return enabled},
+  };
+}

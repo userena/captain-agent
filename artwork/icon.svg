@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x2=".35" y2="1">
+      <stop stop-color="#ffe7fa"/><stop offset=".45" stop-color="#ff99cf"/><stop offset="1" stop-color="#ff5caa"/>
+    </linearGradient>
+    <linearGradient id="heart" x2=".1" y2="1">
+      <stop stop-color="#fff"/><stop offset=".12" stop-color="#ff85c6"/><stop offset=".52" stop-color="#ff2788"/><stop offset=".55" stop-color="#d61271"/><stop offset="1" stop-color="#ff4396"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)"/>
+  <path d="M0 0H512V120Q220 278 0 160Z" fill="#ffffff" opacity=".3"/>
+  <ellipse cx="256" cy="272" rx="240" ry="88" fill="none" stroke="white" stroke-width="10" transform="rotate(-22 256 272)"/>
+  <path d="M78 166H126V121H217V166H290V121H382V166H428V265H383V310H339V352H296V397H215V352H171V310H124V265H78Z" fill="url(#heart)" stroke="white" stroke-width="13" stroke-linejoin="round"/>
+  <path d="M146 177h48v39h-48zM408 40l11 43 41 9-41 9-11 43-10-43-40-9 40-9zM99 335l10 39 39 11-39 9-10 44-11-44-40-9 40-11z" fill="#fff"/>
+</svg>

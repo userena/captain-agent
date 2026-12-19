@@ -1,0 +1,12 @@
+{
+  "id": "/",
+  "name": "Captain Agent",
+  "short_name": "캡틴",
+  "lang": "ko-KR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#fff1f8",
+  "background_color": "#fff1f8",
+  "icons": [{"src":"/icon.png","sizes":"512x512","type":"image/png"}]
+}

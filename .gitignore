@@ -1,0 +1,35 @@
+node_modules/
+.local/
+*.log
+*.pem
+*.p8
+*.pfx
+.env*
+test-results/
+*.key
+*.cer
+*.crt
+*.p12
+*.jks
+*.mobileprovision
+*.sqlite*
+*.db
+*.db-*
+*.dmp
+*.har
+*.session
+*.env
+.npmrc
+.netrc
+.aws/
+.ssh/
+.credentials/
+.vscode/
+.idea/
+__pycache__/
+*.pyc
+coverage/
+.DS_Store
+Thumbs.db
+# Retain the previous personal shortcut on upgraded machines.
+* 시작.cmd
