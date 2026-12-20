@@ -10,15 +10,16 @@ permissions:
 
 jobs:
   validate:
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Install locked dependencies
         run: npm ci --ignore-scripts --no-fund --no-audit
       - name: Test without private services
@@ -30,7 +31,7 @@ jobs:
       - name: Package tracked application files
         if: github.event_name != 'pull_request'
         run: node tools/package-release.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'
         with:
           name: captain-agent-windows-${{ github.sha }}
