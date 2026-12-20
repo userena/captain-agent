@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { copyFile, link, mkdir, mkdtemp, realpath, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readReply, wrapPrompt } from '../server/replies.mjs';
 
@@ -32,8 +32,13 @@ test('keeps the original Korean command and provides a profile-relative reply pa
   assert.equal(result.slice(0, text.length), text);
   const root = fileURLToPath(new URL('../', import.meta.url));
   const rel = relative(homedir(), root);
-  if (!rel.startsWith('..')) {
-    assert.ok(result.includes(['%USERPROFILE%', ...rel.split(sep), '.local', 'replies', receipt + '.txt'].join('\\')));
+  if (isAbsolute(rel) || rel.split(sep).includes('..')) {
+    // A different Windows drive cannot be expressed under %USERPROFILE%.
+    assert.ok(!result.includes('%USERPROFILE%'));
+    assert.ok(result.includes('현재 Captain Agent 프로젝트의 ' + win32.join('.local','replies',receipt+'.txt')));
+    assert.ok(!result.includes(root));
+  } else {
+    assert.ok(result.includes(win32.join('%USERPROFILE%', ...rel.split(sep), '.local', 'replies', receipt + '.txt')));
   }
   assert.ok(!result.includes(homedir()));
   assert.match(result, /UTF-8/);

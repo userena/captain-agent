@@ -27,16 +27,18 @@ async function windowsDPAPI(name, encrypt, data) {
   for (const field of ['USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP']) {
     if (process.env[field]) env[field] = process.env[field];
   }
-  const operation = exec(shell, ['-NoProfile','-NonInteractive','-Command',`
+  // A fresh Windows profile can take over ten seconds to initialise this
+  // process. Keep DPAPI user-scoped and avoid module discovery at startup.
+  const operation = exec(shell, ['-NoLogo','-NoProfile','-NonInteractive','-Command',`
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Security
+[void][System.Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')
 $name, $payload = [Console]::In.ReadToEnd().Split(':', 2)
 $bytes = [Convert]::FromBase64String($payload)
 $entropy = [Text.Encoding]::UTF8.GetBytes('pang.providers.' + $name)
 $scope = [System.Security.Cryptography.DataProtectionScope]::CurrentUser
 $result = [System.Security.Cryptography.ProtectedData]::${encrypt ? 'Protect' : 'Unprotect'}($bytes, $entropy, $scope)
 [Console]::Out.Write([Convert]::ToBase64String($result))
-`], { env, shell: false, windowsHide: true, timeout: 10000, maxBuffer: 16384 });
+`], { env, shell: false, windowsHide: true, timeout: 30000, maxBuffer: 16384 });
   operation.child.stdin.on('error', () => {}); // execFile reports a failed child.
   operation.child.stdin.end(name + ':' + (encrypt ? Buffer.from(data).toString('base64') : data));
   const result = (await operation).stdout.trim();

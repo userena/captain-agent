@@ -224,7 +224,9 @@ test('the isolated Python wrapper uses fixed argv and kills only its own group o
   ].join('\n');
   try {
     const { stdout } = await promisify(execFile)(process.platform === 'win32' ? 'python' : 'python3',
-      ['-I', '-B', '-c', check, runner], {windowsHide:true, timeout:8000, env:{...process.env, PYTHONUTF8:'1'}});
+      // Isolated mode ignores PYTHONUTF8. Set the stream encoding explicitly
+      // on English Windows hosts as well as on Korean workstations.
+      ['-I', '-X', 'utf8', '-B', '-c', check, runner], {windowsHide:true, timeout:12000});
     assert.match(stdout, /Python/);
   } catch (err) {
     if (err.code === 'ENOENT') return t.skip('Python 3 unavailable');
