@@ -1,20 +1,22 @@
 // Captain Agent • opt-in home computer, Node.js 22+. No inbound listener.
-// Run: node home-computer.mjs [config.json]    Stop: Ctrl+C
+// Run: node home-computer.mjs [config.json] [--project ABS_PATH]    Stop: Ctrl+C
+// --project allows running that trusted package's test code as your user.
+// Install dependencies yourself. npm offline mode does not sandbox test code.
 import {execFile,spawn} from 'node:child_process';
 import {X509Certificate} from 'node:crypto';
-import {existsSync,lstatSync,readFileSync} from 'node:fs';
+import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {request} from 'node:https';
 import {isIPv4} from 'node:net';
-import {freemem,homedir,totalmem} from 'node:os';
-import {win32} from 'node:path';
+import {availableParallelism,freemem,homedir,totalmem} from 'node:os';
+import {posix,win32} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {pathToFileURL} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 
 const jobId=value=>typeof value==='string'&&/^[0-9a-f]{32}$/.test(value);
 const fatal=message=>Object.assign(new Error(message),{fatal:true});
 const exec=promisify(execFile);
-const common=['status','lock','louder','quieter','mute','playPause','browser','vscode','terminal'];
+const common=['status','lock','louder','quieter','mute','playPause','browser','vscode','terminal','selfTest'];
 const bundledConfig = null;
 
 function connection(config){
@@ -95,6 +97,97 @@ async function launch(file,args,options){
   });
 }
 
+export function homeArguments(args){
+  const words=[...args];
+  const config=words.length&&!words[0].startsWith('-')?words.shift():undefined;
+  if(!words.length)return {config};
+  if(words.length!==2||words[0]!=='--project'||!words[1])throw fatal('사용법은 node home-computer.mjs [config.json] [--project 절대경로] 입니다.');
+  return {config,project:words[1]};
+}
+
+// Never look up npm in the project or on PATH. Pin the local manifest on
+// launch and require a fresh opt-in if it changes while the helper is running.
+function trustedProject(project,platform,node,fs){
+  const path=platform==='win32'?win32:posix;
+  try{
+    if(typeof project!=='string'||!path.isAbsolute(project)||!path.basename(project)||
+       /[\x00-\x1f]|^(?:\\\\|\/\/)/.test(project)||platform==='win32'&&!/^[A-Za-z]:[\\/]/.test(project))throw 0;
+    const cwd=fs.realpathSync(project);
+    if(path.relative(project,cwd)||!path.basename(cwd)||!fs.lstatSync(cwd).isDirectory())throw 0;
+    const manifest=path.join(cwd,'package.json');
+    function read(){
+      if(fs.realpathSync(project)!==cwd||fs.realpathSync(cwd)!==cwd)throw 0;
+      const file=fs.lstatSync(manifest);
+      if(!file.isFile()||file.size>512*1024)throw 0;
+      return fs.readFileSync(manifest,'utf8');
+    }
+    const original=read();
+    const script=JSON.parse(original.replace(/^\uFEFF/,'')).scripts?.test;
+    if(typeof script!=='string'||!script.trim())throw 0;
+    const bin=path.dirname(node);
+    const prefix=platform==='win32'?bin:path.resolve(bin,'..','lib');
+    const npm=path.join(prefix,'node_modules','npm','bin','npm-cli.js');
+    if(!fs.lstatSync(npm).isFile())throw 0;
+    return ()=>{
+      if(read()!==original)throw new Error();
+      return {cwd,args:[npm,'--offline','--ignore-scripts','--no-fund','--no-audit',
+        '--update-notifier=false','--workspaces=false','test']};
+    };
+  }catch{throw fatal('신뢰하는 로컬 프로젝트의 절대경로, package.json의 test 스크립트와 Node.js에 포함된 npm을 확인하세요.')}
+}
+
+// npm starts a separate test process. Stop its tree on timeout or Ctrl+C.
+function stopTree(child){
+  if(!Number.isSafeInteger(child.pid)||child.pid<=1||child.exitCode!==null)return;
+  if(process.platform==='win32'){
+    const file=win32.join(process.env.SystemRoot||'C:\\Windows','System32','taskkill.exe');
+    execFile(file,['/PID',String(child.pid),'/T','/F'],{windowsHide:true,shell:false,timeout:3000},
+      error=>{if(error)child.kill('SIGKILL')});
+  }else{
+    try{process.kill(-child.pid,'SIGKILL')}catch{child.kill('SIGKILL')}
+  }
+}
+
+export function runNodeCheck(file,args,{timeout,signal,...options},start=spawn,stop=stopTree){
+  return new Promise((resolve,reject)=>{
+    signal?.throwIfAborted();
+    const child=start(file,args,options);
+    let done=false;
+    function finish(ok){
+      if(done)return;
+      done=true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort',cancel);
+      if(ok)resolve();else reject(new Error());
+    }
+    function cancel(){
+      if(done)return;
+      finish(false);
+      stop(child);
+    }
+    const timer=setTimeout(cancel,timeout);
+    signal?.addEventListener('abort',cancel,{once:true});
+    child.once('error',()=>finish(false));
+    child.once('close',code=>finish(code===0));
+  });
+}
+
+async function check(action,{platform,node,project,runCheck},signal){
+  const self=action==='selfTest';
+  if(self){
+    const total=totalmem(),free=freemem();
+    if(!(availableParallelism()>=1&&total>0&&free>=0&&free<=total&&
+         Number.isFinite(Date.now())&&Number(process.versions.node.split('.')[0])>=22))throw new Error();
+  }
+  const {cwd,args}=self?{cwd:homedir(),args:['--check',fileURLToPath(import.meta.url)]}:project();
+  const env={};
+  for(const key of ['SystemRoot','WINDIR','USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP',
+    'PATH','PATHEXT','HOME','USER','LANG','LC_ALL','TMPDIR'])if(process.env[key])env[key]=process.env[key];
+  await runCheck(node,args,{cwd,env,signal,timeout:self?10000:120000,
+    windowsHide:true,detached:platform==='darwin',shell:false,stdio:'ignore'});
+  return self?'연결 프로그램 문법과 CPU, 메모리, 시계 점검을 통과했어요.':'등록한 프로젝트의 npm 테스트를 통과했어요.';
+}
+
 async function execute(action,platform,run,exists){
   if(action==='status'){
     const gib=n=>(n/1024**3).toFixed(1)+' GiB';
@@ -139,10 +232,13 @@ async function exchange(connection,payload,send,signal){
   return data.job;
 }
 
-export function createHomeComputer(config,{platform=process.platform,send=request,run=launch,exists=existsSync}={}){
+export function createHomeComputer(config,{platform=process.platform,send=request,run=launch,exists=existsSync,
+  project,node=process.execPath,fs={lstatSync,readFileSync,realpathSync},runCheck=runNodeCheck}={}){
   if(!['win32','darwin'].includes(platform))throw fatal('Windows 또는 macOS에서 실행하세요.');
   const hub=connection(config);
-  const actions=platform==='darwin'?[...common,'xcode']:common;
+  const checks={platform,node,runCheck,project:project===undefined?null:trustedProject(project,platform,node,fs)};
+  const actions=platform==='darwin'?[...common,'xcode']:[...common];
+  if(checks.project)actions.push('projectTest');
   // Keep the last result until the next poll succeeds. A retried delivery
   // reuses its result instead of toggling a key for a second time.
   const completed=new Map();
@@ -155,8 +251,9 @@ export function createHomeComputer(config,{platform=process.platform,send=reques
     if(completed.has(job.id))return result=completed.get(job.id);
     let ok=false,reply='허용되지 않은 컴퓨터 작업이에요.';
     if(Object.keys(job).length===2&&actions.includes(job.action)){
-      try{reply=await execute(job.action,platform,run,exists);ok=true}
-      catch{reply='컴퓨터에서 실행하지 못했어요. 앱 설치와 제어 권한을 확인하세요.'}
+      const test=job.action==='selfTest'||job.action==='projectTest';
+      try{reply=await (test?check(job.action,checks,signal):execute(job.action,platform,run,exists));ok=true}
+      catch{reply=test?'점검이나 테스트를 완료하지 못했어요. 해당 컴퓨터에서 확인하세요.':'컴퓨터에서 실행하지 못했어요. 앱 설치와 제어 권한을 확인하세요.'}
     }
     result=Object.freeze({id:job.id,ok,reply});
     completed.set(job.id,result);
@@ -169,16 +266,18 @@ export function createHomeComputer(config,{platform=process.platform,send=reques
 async function main(){
   let client;
   try{
-    let config=process.argv[2]?null:bundledConfig;
+    const options=homeArguments(process.argv.slice(2));
+    let config=options.config?null:bundledConfig;
     if(!config){
-      const file=process.argv[2]||new URL('./config.json',import.meta.url);
+      const file=options.config||new URL('./config.json',import.meta.url);
       const info=lstatSync(file);
-      if(process.argv.length>3||!info.isFile()||info.size>16384)throw new Error();
+      if(!info.isFile()||info.size>16384)throw new Error();
       config=JSON.parse(readFileSync(file,'utf8').replace(/^\uFEFF/,''));
     }
-    client=createHomeComputer(config);
+    client=createHomeComputer(config,{project:options.project});
+    if(options.project)console.log('프로젝트 테스트 허용 중 · 이 폴더의 npm test가 내 계정 권한으로 실행됩니다. 테스트 자체의 네트워크 접근은 제한되지 않습니다.');
   }catch(error){
-    throw error.fatal?error:fatal('설정 파일을 확인하세요. 사용법은 node home-computer.mjs [config.json] 입니다.');
+    throw error.fatal?error:fatal('설정 파일을 확인하세요. 사용법은 node home-computer.mjs [config.json] [--project 절대경로] 입니다.');
   }
   console.log('Captain Agent · 이 창을 열어 둔 동안 원격 제어 요청을 받습니다. 종료하려면 Ctrl+C를 누르세요.');
   const stop=new AbortController();

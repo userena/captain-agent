@@ -1,0 +1,31 @@
+#sheet:has(.ops){width:min(780px,95vw);max-height:91dvh;background:linear-gradient(155deg,#fff7fc,#f8f3ff 70%,#ffeef7)}
+.ops,.opTitle,.opHero>div,.opActivity article,.opConfirm,.opCard{display:grid;min-width:0;gap:6px}
+.ops h3{margin:13px 0 4px;font-size:16px;letter-spacing:-.03em}
+.ops small,.opConfirm small{color:#765268;line-height:1.5;font-size:13px}
+.opHero,.opQuick,.opTop,.opActions{display:flex;align-items:center;gap:9px;min-width:0}
+.opHero{padding:20px;justify-content:space-between;border-radius:22px;background:radial-gradient(ellipse at 80% 0,#ffa9d1,transparent 58%),linear-gradient(120deg,#a01e63,#ce418d 60%,#9465cc);color:white;box-shadow:inset 0 1px 2px #fff6}
+.opHero small{color:white;font-size:11px;font-weight:800;letter-spacing:.12em}
+.opHero strong{font-size:clamp(18px,3vw,24px);letter-spacing:-.04em}
+.opHero span{font-size:13px}
+.ops button{display:inline-flex;justify-content:center;align-items:center;gap:5px;min-height:43px;padding:8px 13px;font-size:14px;line-height:1.25;background:#fff;color:#88315f;font-weight:700;border:1px solid #ebd3e2;border-radius:14px;touch-action:manipulation}
+.ops button:active{background:#ffe0f2;transform:translateY(1px)}
+.ops svg{width:19px;height:19px;flex-shrink:0}
+.ops #opsAgain{border:1px solid #fffc;background:#fff3;color:white;border-radius:50%;padding:12px}
+.ops #opsAgain.hasChange{background:#fff;color:#9e2263}
+.opQuick,.opActions{flex-wrap:wrap;margin-top:5px;gap:6px}
+.opQuick button{flex:1;padding:7px 6px}
+.opCards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr));gap:10px}
+.opCard,.opActivity article,.opConfirm{align-content:start;border:1px solid #efd7e7;border-radius:18px;padding:15px;background:#ffffffcf;box-shadow:0 5px 18px #8f366009}
+.opTop b,.opTitle{flex:1}
+.opTop b{font-size:14px}
+.opTitle{gap:0}
+.opTitle strong{font-size:17px;letter-spacing:-.03em}
+.opBadge{flex-shrink:0;display:grid;place-items:center;width:39px;height:39px;border-radius:13px;color:#a12b72;background:linear-gradient(110deg,#ffd5ed,#eddcff)}
+.opState{font-size:12px;padding:5px 9px;border-radius:20px;background:#efeafa;color:#604385;font-weight:750;max-width:44%}
+.opState.ok{color:#226857;background:#d6f8ee}
+.opState.bad,.opActions button.warn{color:#ad2257;background:#ffedf1}
+.opActions:empty{display:none}
+.opActions button{background:#f8f0fc;border-color:transparent;color:#643982;flex:auto}
+.opActivity [data-ops-jobs]{display:grid;gap:5px;max-height:200px;overflow:auto}
+.opConfirm code{display:block;overflow-wrap:anywhere;font-size:14px;color:#763d66}
+@media(max-width:480px){.opQuick button{font-size:12px;flex-direction:column}.opHero{padding:15px}.opCard{padding:11px}.opTitle strong{font-size:15px}.opTitle small{font-size:12px}}

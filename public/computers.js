@@ -1,4 +1,5 @@
 const titles={status:'상태 확인',lock:'화면 잠금',louder:'소리 키우기',quieter:'소리 줄이기',mute:'음소거 전환',
+  selfTest:'자가 점검',projectTest:'운영실에서 프로젝트 테스트',
   playPause:'재생 · 일시 정지',browser:'브라우저 열기',vscode:'VS Code 열기',terminal:'터미널 열기',xcode:'Xcode 열기'};
 
 export function computerPanel({modal,safe,button,api,getState,refresh,notify,submit}){
@@ -46,7 +47,8 @@ export function computerPanel({modal,safe,button,api,getState,refresh,notify,sub
       ${getState().owner?'<button id="dropComputer" class="soft">이 컴퓨터 연결 해제</button>':''}`);
     for(const b of document.querySelectorAll('[data-host]')){
       const action=b.dataset.host;
-      b.onclick=()=>submit({text:name+' '+titles[action],route:'device',id,action});
+      if(action==='projectTest')b.dataset.do='operations';
+      else b.onclick=()=>submit({text:name+' '+titles[action],route:'device',id,action});
     }
     if($('#dropComputer'))$('#dropComputer').onclick=()=>{
       modal('연결을 해제할까요?',`<p>${safe(name)}의 연결 파일을 더 이상 사용할 수 없게 돼요.</p><button class="primary" id="confirmDrop">연결 해제</button>`);

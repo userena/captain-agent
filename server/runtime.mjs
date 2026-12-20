@@ -9,6 +9,13 @@ import {routineHandlers,selfCheck} from './routine-handlers.mjs';
 import {createOpsStatus} from './ops-status.mjs';
 import { randomUUID,X509Certificate } from 'node:crypto';
 import {createComputers} from './home-computers.mjs';
+import {createOperations} from './operations.mjs';
+import {createDockerOps} from './docker-ops.mjs';
+import {createCiOps} from './ci-ops.mjs';
+import {createCloudOps} from './cloud-ops.mjs';
+import {createReleaseCheck} from './release-check.mjs';
+import {createCalls} from './calls.mjs';
+import {createVoiceProvider} from './retell.mjs';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -69,6 +76,7 @@ export function createRuntime({
   cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
   chat = createDirectChat({cli}),
   review = createDesktopReview(), dispatch = queueCommand, readTaskReply,
+  voiceProvider=createVoiceProvider(),allowCalls=process.env.CAPTAIN_ALLOW_KR_CALLS==='1',
 } = {}) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const organize = createOrganizer({dataDir:directory});
@@ -78,6 +86,7 @@ export function createRuntime({
   const accessFile = join(directory, 'access.json');
   let prefs = validatePreferences({ ...defaults, ...readJSON(preferencesFile, {}) });
   const desktop=createDesktopRelay({queue:task=>dispatch(cli,prefs.thread,task),read:readTaskReply});
+  const calls=createCalls({provider:voiceProvider,enabled:allowCalls,review});
   const push=createPush({dataDir:directory});
   const monitor=createMonitor({dataDir:directory,getProfile:()=>prefs.profile,readJSON,writeJSON,push,storage});
   const calendar=createCalendar({dataDir:directory,readJSON,writeJSON});
@@ -126,6 +135,10 @@ export function createRuntime({
     const ca=new X509Certificate(readFileSync(join(directory,'mobile-voice','Captain-Agent-Voice.cer'))).toString();
     return {url,ca};
   }});
+  const operations=createOperations({computers,review,release:createReleaseCheck(),
+    docker:createDockerOps({directory,readJSON}),
+    cloud:createCloudOps({directory,readJSON,getProfile:()=>prefs.profile}),
+    ci:createCiOps({directory,readJSON,fetchImpl})});
   function close() {
     computers.reset();
     epoch++;
@@ -215,7 +228,10 @@ export function createRuntime({
       return desktop.send({target,text,caller,authorized:allowed,dotUrl:selected.dotUrl,guest:guest&&!needsReview});
     }
     // Conversation never grants a guest access to the private Codex thread.
-    const hosts={list:computers.list,async run(id,action){await requireHome();return computers.run(id,action)}};
+    const hosts={list:computers.list,async run(id,action){
+      if(action==='projectTest')throw new Error('프로젝트 테스트는 운영실에서 실행해 주세요.');
+      await requireHome();return computers.run(id,action);
+    }};
     return assistant({ prefs, guard, guest, converse, relay, ops, hosts, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('개인 명령은 PC에서 받은 코드로 연결해 주세요.'); },
     }), devices: {
@@ -264,7 +280,7 @@ export function createRuntime({
         const url = `${tls ? 'https' : 'http'}://${network.address}:${port}/`;
         const binding = { network, identity, url, checked: Date.now(), cancel: new AbortController(), guard:powerGuard() };
         const handle = handler({
-          network, access, monitor, routines, calendar, companion, mobileVoice, computers, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
+          network, access, monitor, routines, calendar, companion, mobileVoice, computers, calls, operations, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
           automatic: () => auto && active === binding,
         });
         const server = await bind({ network, port, tls, handle });
@@ -312,7 +328,7 @@ export function createRuntime({
   }
 
   return {
-    monitor, routines, calendar, companion, mobileVoice, computers:{
+    monitor, routines, calendar, companion, mobileVoice, calls, operations, computers:{
       async manage(data){
         if(data.op==='add'&&!await verifyHome())throw new Error(homeError);
         return computers.manage(data,[prefs.pcName,...createDevices(prefs).catalog().map(d=>d.name)]);

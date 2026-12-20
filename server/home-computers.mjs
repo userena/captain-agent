@@ -3,8 +3,10 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const labels={status:'상태 확인',lock:'화면 잠금',louder:'음량 높이기',quieter:'음량 줄이기',mute:'음소거 전환',
+  selfTest:'연결 프로그램 점검',projectTest:'프로젝트 테스트',
   playPause:'재생 · 일시 정지',browser:'브라우저 열기',vscode:'VS Code 열기',terminal:'터미널 열기',xcode:'Xcode 열기'};
 const actions=[
+  ['selfTest',/^(?:자가점검|점검|진단|테스트|selftest|diagnostics)$/],
   ['status',/^(?:상태(?:확인|알려|어때|보여)?|연결확인|status|checkstatus)$/],
   ['lock',/^(?:화면)?(?:잠금|잠가|잠궈|잠그기|lock|lockscreen)$/],
   ['louder',/^(?:(?:볼륨|음량|소리)(?:을|를)?(?:올려|높여|키워)|volumeup|louder)$/],
@@ -75,7 +77,7 @@ export function createComputers({directory,readJSON,writeJSON,credentials,now=Da
     return !!record&&/^Bearer [a-f0-9]{64}$/.test(header??'')&&timingSafeEqual(digest(header.slice(7)),Buffer.from(record.hash,'hex'));
   }
   function poll({id,platform,actions:available,result},signal){
-    if(!records.some(c=>c.id===id)||!['win32','darwin'].includes(platform)||!Array.isArray(available)||available.length>10||new Set(available).size!==available.length||
+    if(!records.some(c=>c.id===id)||!['win32','darwin'].includes(platform)||!Array.isArray(available)||available.length>12||new Set(available).size!==available.length||
       !available.includes('status')||available.some(k=>typeof k!=='string'||!Object.hasOwn(labels,k)||k==='xcode'&&platform!=='darwin'))
       throw new Error('컴퓨터 동작 목록을 확인해 주세요.');
     const job=pending.get(id);
@@ -102,11 +104,11 @@ export function createComputers({directory,readJSON,writeJSON,credentials,now=Da
     const job={id:tokens(16),action};
     const name=records.find(c=>c.id===id).name;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>finish(null),timeout);
+      const timer=setTimeout(()=>finish(null),action==='projectTest'?135000:timeout);
       function finish(ok){
         clearTimeout(timer);pending.delete(id);
         if(!ok)return reject(new Error(ok===null?'응답이 늦어지고 있어요. 다시 시도하기 전에 컴퓨터를 확인해 주세요.':'동작을 확인하지 못했어요. 컴퓨터의 앱과 권한을 확인해 주세요.'));
-        resolve(name+' · '+(action==='status'?'연결되어 있어요.':labels[action]+' 요청을 처리했어요.'));
+        resolve(name+' · '+(action==='status'?'연결되어 있어요.':labels[action]+(['selfTest','projectTest'].includes(action)?' 통과':' 요청을 처리했어요.')));
       }
       pending.set(id,{...client,id:job.id,finish});
       client.finish(job);

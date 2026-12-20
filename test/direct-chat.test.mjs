@@ -6,7 +6,16 @@ import {PassThrough} from 'node:stream';
 import test from 'node:test';
 import sharp from 'sharp';
 import {createDirectChat} from '../server/direct-chat.mjs';
-import {codexText} from '../server/discussion.mjs';
+import {codexText,selectGpt} from '../server/discussion.mjs';
+
+test('dialogue chooses a visible GPT with the required modality and respects a local GPT preference',()=>{
+  const models=[{slug:'gpt-1-codex',visibility:'list'},{slug:'gpt-2',visibility:'hide'},
+    {slug:'gpt-3',visibility:'list'},{slug:'gpt-4',visibility:'list',input_modalities:['image']}];
+  assert.equal(selectGpt(models),'gpt-3');
+  assert.equal(selectGpt(models,'--help',true),'gpt-4');
+  assert.equal(selectGpt(models,'gpt-4o'),'gpt-4o');
+  assert.equal(selectGpt([]),undefined);
+});
 
 const tab = {caller:'guest:device-1',conversation:'a'.repeat(32)};
 const cli = 'test-cli';

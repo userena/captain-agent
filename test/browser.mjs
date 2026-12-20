@@ -17,7 +17,7 @@ const env=createRuntime({directory,current:()=>null,chat:async(text,{conversatio
 const server=createServer(handler(env));
 let browser;
 try {
-  await mkdir('test-results',{recursive:true});
+  if(process.env.CAPTAIN_NO_SCREENSHOTS!=='1')await mkdir('test-results',{recursive:true});
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const origin='http://127.0.0.1:'+server.address().port;
@@ -66,7 +66,7 @@ try {
   const sizes=[[1194,834],[1024,768],[820,1180],[768,1024],[390,844],[320,630],[412,915],[393,852],[844,390],[1366,1024]];
   for(const [width,height] of sizes){
     await page.setViewportSize({width,height});
-    await page.screenshot({path:'test-results/hd-solo-'+width+'.png',animations:'disabled'});
+    if(process.env.CAPTAIN_NO_SCREENSHOTS!=='1')await page.screenshot({path:'test-results/hd-solo-'+width+'.png',animations:'disabled'});
     const {menu,avatar,scroll}=await page.evaluate(()=>({
       menu:document.querySelector('header').offsetHeight,
       avatar:document.querySelector('#character').offsetWidth,
@@ -75,7 +75,10 @@ try {
     assert.equal(menu,0);assert.ok(avatar>=Math.min(width,height)*.93);
     assert.equal(scroll,0);
   }
-  const reveal=()=>page.mouse.click(6,6);
+  const reveal=async()=>{
+    await $('#reveal').click({position:{x:6,y:6}});
+    await $('header [data-do=settings]').waitFor();
+  };
   await page.setViewportSize({width:390,height:844});
   await click('팡팡이와 음성 대화');
   assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
@@ -189,7 +192,7 @@ try {
   await click('답변 닫기');
   for (const [width,height] of [[1194,834],[1024,768],[820,1180],[768,1024],[390,844],[320,630],[412,915],[393,852],[844,390],[1366,1024]]){
     await page.setViewportSize({width,height});
-    await page.screenshot({path:'test-results/hd-app-'+width+'.png',fullPage:true,animations:'disabled'});
+    if(process.env.CAPTAIN_NO_SCREENSHOTS!=='1')await page.screenshot({path:'test-results/hd-app-'+width+'.png',fullPage:true,animations:'disabled'});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), 'overflow '+width);
   }
   await page.setViewportSize({width:1024,height:768});
@@ -378,24 +381,79 @@ try {
     {kind:'computer',id:'home-demo',platform:'darwin',name:'맥북',online:true,actions:['status','xcode']},
   ]}}));
   const messages=[];
-  await page.route('**/api/command',r=>{messages.push(r.request().postDataJSON());return r.fulfill({json:{type:'queued',reply:'테스트 요청만 저장했어요.'}})});
+  await page.route('**/api/command',r=>{messages.push(r.request().postDataJSON());return r.fulfill({json:{type:'queued',reply:'화면 요청을 확인했어요.'}})});
+  await page.route('**/api/calls',r=>{
+    const body=r.request().postDataJSON();
+    if(body.op==='status')return r.fulfill({json:{secure:true,ready:true}});
+    if(body.op==='result')return r.fulfill({json:{state:'ended',reply:'테스트 통화 요약이에요.'}});
+    messages.push(body);
+    return r.fulfill({json:{state:'calling',id:'c'.repeat(32),reply:'테스트 요청만 저장했어요.'}});
+  });
   await page.reload();
   await $('.avatar canvas').waitFor();
   await page.goto(origin+'/#computers');
   await click('맥북 · 연결됨');
   await page.getByText('Xcode 열기',{exact:true}).waitFor();
   await click('닫기');
+  const starts=[];
+  const version='f'.repeat(40);
+  await page.route('**/api/operations',r=>{
+    const body=r.request().postDataJSON();
+    const job={id:'j',key:'app',label:'현재 버전',action:'stage',at:Date.now(),state:'review',message:'승인 대기'};
+    if(body.op==='start'){starts.push(body);return r.fulfill({json:{job}})}
+    return r.fulfill({json:{jobs:starts.length?[{...job,state:'success',message:'ZIP 확인 완료'}]:[],targets:[
+      {key:'home-demo',label:'맥북',kind:'computer',state:'online',actions:['selfTest']},
+      {key:'app',kind:'app',label:'현재 버전',state:'clean',commit:version,actions:['test','stage']},
+      {key:'ec2',kind:'ec2',label:'테스트 서버',state:'running',actions:['reboot','stop']},
+      {key:'db0',kind:'db',label:'테스트 DB',state:'available',actions:['snapshot']},
+      {key:'ci0',kind:'ci',label:'웹',commit:version,state:'success',actions:['deploy']}
+    ]}});
+  });
+  await page.goto(origin+'/#ops');
+  await $('#opsAgain').waitFor();
+  await click('컴퓨터 유즈 · Docker와 Mac');
+  assert.equal(await $('#screenHost').inputValue(),'docker');
+  await $('#screenHost').selectOption('mac');
+  assert.equal(await $('#viaDot').isChecked(),true);
+  await $('#screenJob').selectOption('3');
+  await $('#screenProject').fill('demo');
+  await click('작업 요청');
+  await page.waitForFunction(()=>document.querySelector('#answer').textContent.includes('화면 요청을 확인했어요.'));
+  assert.equal(messages.length,1);
+  const dispatch=messages.pop();
+  assert.equal(dispatch.route,'handoff');
+  assert.equal(dispatch.target,'dispatch');
+  assert.match(dispatch.text,/컴퓨터 유즈.*Mac.*demo.*서버 상태/);
+  await page.goto(origin+'/#ops');
+  await $('#opsAgain').waitFor();
+  for(const [width,height] of [[820,1180],[1194,834],[320,630],[390,844]]){
+    await page.setViewportSize({width,height});
+    assert.ok(await page.evaluate(()=>{const s=document.querySelector('#sheet');return s.scrollWidth<=s.clientWidth+1}));
+  }
+  for(const text of ['재부팅','스냅샷 백업','운영 배포']){
+    await click(text);await click('돌아가기');
+  }
+  assert.deepEqual(starts,[]);
+  await click('검사 후 ZIP 만들기');
+  await click('실행 요청');
+  await page.getByText(/ZIP 확인 완료/).waitFor();
+  assert.deepEqual(starts,[{op:'start',key:'app',action:'stage',commit:version}]);
+  await click('닫기');
   await page.goto(origin+'/#call');
   await $('#venueName').fill('테스트 식당 본점');
+  await $('#callNumber').fill('02-2345-6789');
   await $('#callPurpose').selectOption('hours');
   await $('#bookingReview').click();
   await $('#delegateCall').waitFor();
   assert.equal(messages.length,0);
   assert.equal(await $('a[href^="tel:"]').count(),0);
+  await $('#confirmBusiness').check();
   await $('#delegateCall').click();
   await page.waitForFunction(()=>document.querySelector('#answer').textContent.includes('테스트 요청만'));
   assert.equal(messages.length,1);
-  assert.equal(messages[0].target,'call');
+  assert.equal(messages[0].op,'start');
+  assert.equal(messages[0].call.purpose,'hours');
+  await page.waitForFunction(()=>document.querySelector('#answer').textContent.includes('테스트 통화 요약'));
   await page.goto(origin+'/#calendar');
   await page.getByText('이 브라우저에만 저장',{exact:false}).waitFor();
   await click('닫기');

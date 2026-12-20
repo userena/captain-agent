@@ -1,6 +1,8 @@
 # 검증 및 배포 패키지
 
-`test/home-computer.test.mjs`와 `test/home-computers.test.mjs`는 운영체제 명령과 통신을 모의 처리해 연결, 응답 확인, 만료, 중복 전달과 해제를 검증합니다. `test/concierge.test.mjs`와 모바일 브라우저 검사는 전화 위임 전 검토와 요청 형식을 검사합니다. 외부 업체에 전화를 걸거나 예약하지 않습니다. 실제 운영체제 권한, 통화 서비스와 운영 배포는 별도 검증 대상입니다.
+`test/home-computer.test.mjs`와 `test/home-computers.test.mjs`는 운영체제 명령과 통신을 모의 처리해 연결, 응답 확인, 만료, 중복 전달과 해제를 검증합니다. `test/concierge.test.mjs`와 모바일 브라우저 검사는 업체 문의·예약 조건의 입력과 검토 흐름을 확인합니다. 자동 검사에는 실제 회선이나 Retell 인증 정보가 필요 없으며 업체에 발신하거나 예약하지 않습니다.
+
+전화 기능을 점검할 때는 모의 응답으로 발신 미설정 상태, 국내 유선번호 제한, 요금 고지, PC 소유자를 포함한 매회 승인과 거절, 한 건·최대 180초 제한을 확인하세요. 통화 요약이 없는 경우에도 예약 확정으로 표시하지 않는지, 외부 발신 없이 웹 예약 준비를 검토할 수 있는지 확인하세요. 실제 한국어 통화 품질, 회선 연결, 요금, 업체의 예약 확정은 자동 검사 범위 밖입니다.
 
 Node.js 24가 설치된 Windows에서 아래 순서로 확인합니다. 화면 테스트에는 Microsoft Edge가 필요합니다.
 
@@ -26,6 +28,20 @@ npm run test:studio
 | 작업 | 임시 폴더 안에서 파일 보존과 복원, 임시 Git 저장소, 모델·장비 응답 대역 |
 | 감시 | 모의 비용과 서비스 지표, 경보 중복 방지, 증거 파일 확인, 자동 연결 기기의 푸시 구독 |
 | 화면 | 휴대폰과 태블릿 크기의 브라우저에서 입력·테마·설정·에이전트·개발실 사용 흐름 |
+
+## 운영실 개별 검사
+
+아래 검사는 승인 창, 실행기, GitHub와 AWS 응답을 모의 처리합니다. 실제 배포, 리소스 변경이나 원격 프로젝트 실행 없이 각 항목을 따로 확인할 수 있습니다.
+
+```sh
+node --test test/operations.test.mjs
+node --test test/release-check.test.mjs
+node --test test/home-computer.test.mjs test/home-computers.test.mjs
+node --test test/ci-ops.test.mjs
+node --test test/cloud-ops.test.mjs
+```
+
+운영실 검사는 승인 거절과 권한 회수, 중복 실행 방지, 요청자별 기록 분리, 변경된 커밋과 불확실한 실행 결과를 확인합니다. 나머지 검사는 순서대로 로컬 ZIP과 체크섬, 연결 프로그램, GitHub 실행 식별, AWS 대상 검증을 다룹니다. 실제 저장소의 배포 정책이나 AWS 권한은 별도로 확인하세요.
 
 ## 직접 확인이 필요한 환경
 

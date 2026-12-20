@@ -6,7 +6,9 @@ import { promisify } from 'node:util';
 const execute=promisify(execFile);
 const powershell=win32.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
 const labels=new Map([['dot','ChatGPT Dot으로 보내기'],['computer','컴퓨터 유즈로 화면 조작하기'],['codex','Codex에 작업 맡기기'],
-  ['call','CALL-E에 아래 내용을 보내 업체에 한 번 전화하고 요청한 조건으로만 예약하기 · 비용이 들 수 있어요.']]);
+  ['dispatch','ChatGPT Dot에 아래 내용을 전달하고 접수되면 Codex가 실행합니다.'],
+  ['operation','운영실 · 다음 작업 한 건을 실제로 실행합니다.'],
+  ['call','Retell에 아래 정보를 보내 전화합니다. 발신 요금과 AI 사용료가 발생할 수 있습니다. 업체의 공개 번호와 요금을 확인하세요.']]);
 // WScript uses Win32 MessageBox flags. Yes/No, question, second button
 // (No) by default, topmost. Only the explicit Yes return value is accepted.
 const script=[
@@ -27,7 +29,7 @@ function reviewText(text,caller,target){
   // Wrap long tokens ourselves so the operator can inspect the full request.
   const lines=text.match(/.{1,32}/gu);
   return [
-    '기기 인증 없이 연결한 '+device+'에서 요청했어요.',
+    caller==='owner'?'노트북에서 요청했어요.':device+'에서 요청했어요.',
     labels.get(target),
     '',
     ...lines.map(line=>'    │ '+line),

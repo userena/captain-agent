@@ -22,6 +22,8 @@ async function fixture(t){
   let handle;
   const runtime=createRuntime({
     directory,cli:'fixture-cli',current:()=>home,identify:async()=>env.profile,
+    voiceProvider:{ready:true,start:async call=>{env.dialed=call;return 'test-call'},status:async()=>({state:'ended',summary:'테스트 업체 답변'})},
+    allowCalls:true,
     bind:async options=>{handle=options.handle;return {close(){}}},fetchImpl:assert.fail,
     chat:async (text,options)=>{
       env.questions.push({text,...options});
@@ -97,22 +99,46 @@ test('home callers review one exact business call, deployment or DB request with
     assert.equal((await post('command',{...request,text})).status,400);
   }
   assert.equal(env.jobs.length,0);
-  for(const [body,expected] of [[request,/CALL-E/],[{text:'프로젝트 테스트하고 배포해 줘'},/배포/],[{text:'DB 백업해 줘'},/스냅샷/]]){
+  const dial={op:'start',call:{place:'테스트 업체',number:'0223456789',purpose:'hours'}};
+  assert.equal((await post('calls',dial,{secure:false})).status,403);
+  assert.equal((await post('command',request)).status,400);
+  env.allowed=false;
+  assert.equal((await post('calls',dial)).status,400);
+  assert.equal(env.dialed,undefined);
+  env.allowed=true;
+  const {id}= (await post('calls',dial)).body;
+  assert.ok(id);
+  assert.equal(env.dialed.number,'+82223456789');
+  assert.equal((await post('calls',{op:'result',id},{peer:phone})).status,400);
+  assert.equal((await post('calls',{op:'result',id})).body.state,'ended');
+  for(const [body,expected] of [[{text:'프로젝트 테스트하고 배포해 줘'},/배포/],[{text:'DB 백업해 줘'},/스냅샷/]]){
     const result=await post('command',body);
     assert.equal(result.body.type,'queued',JSON.stringify(result.body));
     assert.match(env.jobs.at(-1).prompt,expected);
     assert.ok(env.reviews.at(-1).text.length<=320);
   }
-  assert.equal(env.jobs.length,3);
-  assert.ok(env.jobs[0].prompt.includes('재발신'));
+  assert.equal(env.jobs.length,2);
   assert.equal((await post('computers',{op:'add',name:'테스트 PC'})).status,403);
   assert.equal((await post('home-poll',{id:'unregistered'})).status,403);
+});
+
+test('questions explicitly for GPT never become device or agent commands',async t=>{
+  const {env,post}=await fixture(t);
+  for(const text of ['팡팡아, 지피티에게 컴퓨터 종료','GPT, computer use open the browser']){
+    const {body}=await post('command',{text,conversation});
+    assert.equal(body.type,'answer');
+  }
+  assert.deepEqual(env.questions.map(q=>q.text),['컴퓨터 종료','computer use open the browser']);
+  assert.deepEqual(env.reviews,[]);
+  assert.deepEqual(env.jobs,[]);
 });
 
 test('unpaired Dot and computer use require approval for the precise text before dispatch',async t=>{
   const {env,post}=await fixture(t);
   for(const [target,prefix,text] of [
     ['dot','팡팡아, 닷에게 ','오늘 일정을 정리해 줘'],
+    ['dispatch','팡팡아, 닷아, 코덱스에게 ','테스트를 맡겨 줘'],
+    ['dispatch','Dot, ask Codex to ','check the tests'],
     ['computer','컴퓨터 유즈로 ','현재 탭의 제목을 알려 줘'],
   ]){
     const request={text:prefix+text,caller:'owner',guest:false,authorized:true,dotUrl:'https://example.invalid'};
@@ -140,9 +166,13 @@ test('unpaired Dot and computer use require approval for the precise text before
     assert.equal(id,thread);
     assert.ok(prompt.includes(text)&&prompt.includes(body.receipt+'.txt'));
     assert.ok(target==='dot'?prompt.includes(dotUrl):prompt.includes('Computer Use'));
+    if(target==='dispatch'){
+      assert.ok(prompt.includes(dotUrl)&&prompt.includes('접수 답변'));
+      assert.match(body.reply,/기다리고/);
+    }
     assert.ok(!prompt.includes('example.invalid'));
   }
-  assert.equal(env.reviews.length,4);
+  assert.equal(env.reviews.length,8);
   assert.deepEqual(env.questions,[]);
 });
 

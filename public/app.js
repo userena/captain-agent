@@ -1,4 +1,5 @@
 import {computerPanel} from './computers.js';
+import {createOperationsPanel} from './operations.js';
 import {createConcierge} from './concierge.js';
 import {deviceCalendar,calendarIntent} from './calendar-core.js';
 import {createVoiceControls} from './voice-controls.js';
@@ -210,7 +211,7 @@ async function api(endpoint,data={},signal) {
   const cancel=()=>abort.abort();
   if(signal?.aborted)cancel();
   else signal?.addEventListener('abort',cancel,{once:true});
-  const timeout=setTimeout(()=>abort.abort(),['command','vision','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?98000:24000);
+  const timeout=setTimeout(()=>abort.abort(),['command','vision','calls','operations','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?98000:24000);
   try{
     const res=await fetch('/api/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Captain-Agent':'1'},body:JSON.stringify(data),signal:abort.signal});
     if(res.status===401 && !(endpoint==='pair'&&state?.paired===false))pairScreen();
@@ -376,7 +377,41 @@ const requirePair=fn=>task=>state?.paired===false?wifiDetails():fn(task);
 actions.calendar=agenda;
 const computers=computerPanel({modal,safe,button,api,getState:()=>state,refresh,notify,submit});
 actions.computers=computers.list;
-const concierge=createConcierge({modal,safe,notify,submit,calendar:task=>actions.calendar(task)});
+actions.operations=createOperationsPanel({modal,api,safe,svg,button,notify,getState:()=>state,showDevice,
+  report(title,message){
+    if(!busy&&!sheet.open&&!talk.active&&!pair.open&&!$('#mic').classList.contains('listening'))respond(title,message);
+    else{log(title,message);if(!sheet.open&&!pair.open)(solo()?caption:notify)('운영실에 새 작업 결과가 있어요.')}
+  }
+});
+const concierge=createConcierge({modal,safe,notify,submit,api,respond,close,onCall,calendar:task=>actions.calendar(task)});
+let lastCall=pref('currentCall',null),checkingCall=false;
+function onCall({id}){
+  if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))return;
+  lastCall={id,until:Date.now()+10*60000};
+  save('currentCall',lastCall);
+}
+async function checkCall(){
+  if(!lastCall||checkingCall||!state||pair.open||document.hidden)return;
+  const current=lastCall;
+  checkingCall=true;
+  try{
+    let message='통화 결과가 확인되지 않았어요. 재발신하기 전에 통화 서비스의 내역을 확인해 주세요.';
+    if(Date.now()<current.until){
+      const result=await api('calls',{op:'result',id:current.id});
+      if(result.state==='calling')return;
+      message=result.reply;
+    }
+    if(current!==lastCall||pair.open||document.hidden)return;
+    lastCall=null;save('currentCall',null);
+    if(busy||sheet.open||(talk.active?!talk.pauseForReply():$('#mic').classList.contains('listening'))){
+      log('대리 전화 결과',message);
+      (solo()?caption:notify)('전화 결과가 도착했어요. 작업 기록에서 확인하세요.');
+    }else respond('대리 전화 결과',message);
+  }catch{/* A failed status request must never cause another call. */}
+  finally{checkingCall=false}
+}
+setInterval(checkCall,8000);
+document.addEventListener('visibilitychange',checkCall);
 function localAction(text){
   if(concierge(text))return true;
   if(state?.paired===false){
@@ -522,6 +557,8 @@ function previewPose(mood){
 function settings(){
   const owner=state.admin;
   modal('설정',`
+    <p>GPT와 대화해요. “닷에게”로 비서에게 말을 전하고 “닷아, 코덱스에게”로 작업을 맡길 수 있어요.</p>
+    ${row('operations','운영실 · 서버와 배포','Network')}
     ${row('computers','내 컴퓨터 · Mac과 Windows','Laptop')}${row('concierge','대리 전화 · 예약','MessageCircle')}
     ${row('calendar','일정 관리','CalendarDays')}${row('routines','반복 작업','RefreshCw')}${row('companion','폰 · iPad 화면 연결','MonitorSmartphone')}
     ${row('connect',state.owner?'휴대폰 · iPad 연결':'PC 연결 정보','Wifi')}
@@ -598,12 +635,38 @@ async function copyText(area){
   try{await navigator.clipboard.writeText(area.value);return true}
   catch {try{return document.execCommand('copy')}catch{return false}}
 }
+function screenWork(){
+  const jobs=[
+    '프로젝트 테스트를 실행하고 실패한 항목과 근거를 정리해 줘',
+    '스테이징 배포 대상과 현재 버전을 확인하고 승인 후 배포와 상태 검사를 진행해 줘',
+    '최근 정상 버전과 영향을 검토하고 승인 후 롤백하고 확인해 줘',
+    '서버 상태와 최근 오류를 읽기 전용으로 점검해 줘',
+    'DB 상태와 백업 대상을 확인하고 승인 후 스냅샷을 만들고 완료 여부를 확인해 줘',
+  ];
+  modal('컴퓨터 유즈',`
+    <label>작업 환경<select id="screenHost"><option value="docker">Docker</option><option value="mac">Mac · Xcode</option></select></label>
+    <label>작업<select id="screenJob">${['프로젝트 테스트','스테이징 배포','이전 버전 복원','서버 점검','DB 백업'].map((title,i)=>'<option value="'+i+'">'+title+'</option>').join('')}</select></label>
+    <label>프로젝트 이름 (선택)<input id="screenProject" maxlength="48" autocomplete="off" placeholder="현재 프로젝트"></label>
+    <label><input id="viaDot" type="checkbox" checked> Dot에 전달 후 Codex 실행</label>
+    <p>선택하면 프로젝트 이름과 작업 요청을 내 Dot에 보냅니다. 해제하면 Codex에 바로 요청해요. Mac은 노트북에서 접근 가능한 연결이 필요해요.</p>
+    ${button('sendScreen','작업 요청','SquareTerminal','primary')}${button('operations','돌아가기','','soft')}`);
+  $('#sheetBody [data-do="sendScreen"]').onclick=e=>{
+    e.stopPropagation();
+    const project=$('#screenProject').value.trim();
+    if(project&&!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,47}$/u.test(project))return notify('프로젝트 이름만 입력해 주세요. 경로나 주소는 사용할 수 없어요.');
+    const job=jobs[$('#screenJob').selectedIndex];
+    const host=$('#screenHost').value==='mac'?'이미 연결된 Mac':'등록한 Docker 환경';
+    const text='컴퓨터 유즈로 '+host+'에서 '+(project?'“'+project+'”':'현재 프로젝트')+'의 '+job+'. 대상이 불명확하거나 화면 접근이 없으면 멈춰 줘. 배포·복원·백업 전에는 별도 승인을 받고 검증 결과를 알려 줘.';
+    return submit({text,route:'handoff',target:$('#viaDot').checked?'dispatch':'computer'},true);
+  };
+}
+
 function delegate(text='',target='choice'){
   const computer=target==='computer'||target==='choice';
   const codex=target==='codex';
   modal(codex?'Codex에게 부탁하기':target==='dot'?'내 Dot에게 부탁하기':'컴퓨터 유즈',
-    `<p>평소에는 팡팡이에게 바로 말하세요. “닷에게” 또는 “컴퓨터 유즈로”로 시작하면 노트북에 작업을 요청해요.</p>
-    ${computer?`<label><input type="checkbox" id="useComputer" checked> Codex에 화면 조작 요청</label><p>연결된 대화에 지시를 보냅니다. PC에서 Computer Use 도구와 권한이 필요하며, 결과는 답장으로 확인하세요.</p>`:''}
+    `<p>평소에는 GPT가 답해요. “닷에게”는 대화 전달, “닷아, 코덱스에게”는 전달 후 작업 실행이에요.</p>
+    ${computer?`<label><input type="checkbox" id="useComputer" checked> Codex에 화면 조작 요청</label><label><input id="passToDot" type="checkbox" checked> 먼저 내 Dot에 작업 내용 전송</label><p>연결된 대화에 지시를 보냅니다. PC에서 Computer Use 도구와 권한이 필요하며, 결과는 답장으로 확인하세요.</p>`:''}
     <textarea id="task" maxlength="1400" aria-label="작업 내용" placeholder="예시) 내 PC에서 이번 주에 수정한 문서 목록을 정리해 줘">${safe(text)}</textarea>
     ${target!=='dot'?button('queue','노트북에 작업 요청','SquareTerminal','primary'):''}
     ${!codex?button('sendDot','내 Dot에 보내기','MessageCircle',target==='dot'?'primary':'soft')+button('draftDot','Dot에 전달할 내용 보기','Copy','soft'):''}
@@ -669,6 +732,8 @@ async function act(el){
   if(action==='close')return close();
   if(action==='eyes')return sight.open();
   if(action==='computers')return computers.list();
+  if(action==='operations')return actions.operations();
+  if(action==='screenWork')return screenWork();
   if(action==='concierge')return concierge('전화 및 예약');
   const checks={checkServer:'서버 상태 알려 줘',checkDb:'디비 상태 확인해 줘',checkApp:'앱 테스트 돌려 줘'};
   if(Object.hasOwn(checks,action))return submit({text:checks[action]});
@@ -736,7 +801,9 @@ async function act(el){
     case 'sendDot':case 'queue':{
       const text=$('#task').value.trim();
       if(!text)return notify('전달할 내용을 입력해 주세요.');
-      const target=action==='sendDot'?'dot':$('#useComputer')?.checked?'computer':'codex';
+      const useScreen=$('#useComputer')?.checked;
+      const target=action==='sendDot'?'dot':$('#passToDot')?.checked?'dispatch':useScreen?'computer':'codex';
+      if(target==='dispatch'&&useScreen)return submit({text:'컴퓨터 유즈로 '+text,route:'handoff',target},true);
       return submit({text,route:'handoff',target},true);
     }
     case 'connect':if($('#connection').classList.contains('off'))return refresh();return state.owner&&state.wifi.auto?issue(el,{}):wifiDetails();
@@ -755,6 +822,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 function openShortcut(){
   if(!state)return;
+  if(location.hash==='#ops'){window.history.replaceState(null,'',location.pathname);return actions.operations()}
   if(location.hash==='#pair'&&state.paired===false){window.history.replaceState(null,'',location.pathname);return pairScreen()}
   if(location.hash==='#call'){window.history.replaceState(null,'',location.pathname);return concierge('전화 및 예약')}
   const shortcuts={'#computers':'computers','#calendar':'calendar','#routines':'routines','#devices':'companion','#agents':'team','#studio':'studio','#debate':'debate','#lab':'lab','#install':'install','#voice':'mobileVoice','#voices':'voiceChoice','#eyes':'eyes'};

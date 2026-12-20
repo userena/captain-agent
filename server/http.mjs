@@ -33,6 +33,8 @@ const publicFiles = {
   '/calendar.js':'text/javascript',
   '/calendar-core.js':'text/javascript',
   '/computers.js':'text/javascript',
+  '/operations.js':'text/javascript',
+  '/operations.css':'text/css',
   '/concierge.js':'text/javascript',
   '/companion.js':'text/javascript',
   '/pretendard.woff2':'font/woff2',
@@ -65,7 +67,7 @@ export async function readAvatar(classic, read=readFile) {
 }
 
 export function handler({network, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, taskReplies, saveConfig, openWifi, stopWifi, wifiStatus,
-  computers, automatic = () => false, avatar = readAvatar}) {
+  computers, calls, operations, automatic = () => false, avatar = readAvatar}) {
   const owner = !network;
   const host = network?.address || '127.0.0.1';
   const rates = new Map();
@@ -170,6 +172,20 @@ export function handler({network, verifyHome, access, getService, monitor, routi
       // The request body never gets to choose the caller identity or the owner role.
       const caller = owner ? 'owner' : guest ? 'guest:'+address : access.client(req.headers.cookie,address,secure);
       if (!caller) return fail(401,'PC와 연결해 주세요.');
+      if(path==='/api/operations'){
+        if(!operations||(!owner&&!secure))return fail(403,'운영실은 노트북 또는 집 Wi-Fi의 HTTPS 주소에서 열어 주세요.');
+        const authorized=async()=>owner||(stillAuthorized()&&await verifyHome(data.op==='start')&&stillAuthorized());
+        return reply(200,await operations(data,{caller,secure:owner||secure,authorized}));
+      }
+      if(path==='/api/calls'){
+        if(!calls||(!owner&&!secure&&data.op!=='status'))return fail(403,'집 Wi-Fi의 HTTPS 연결에서 사용할 수 있어요.');
+        const controller=new AbortController();
+        const abort=()=>controller.abort();
+        res.once?.('close',abort);
+        const authorized=async()=>owner||(stillAuthorized()&&await verifyHome(data.op==='start')&&stillAuthorized());
+        try{return reply(200,await calls(data,{caller,secure:owner||secure,authorized,signal:controller.signal}))}
+        finally{res.off?.('close',abort)}
+      }
       if (path==='/api/calendar'||path==='/api/companion'||path==='/api/routines') {
         if(guest)return fail(403,privateAction);
         if(path==='/api/calendar')return reply(200,await calendar.request(data));

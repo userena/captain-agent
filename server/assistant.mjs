@@ -138,11 +138,28 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
       if (!valid(text, 1400)) throw new Error('명령을 1~1,400자로 입력해 주세요.');
       const spoken=stripWakeWord(text);
       if(!request.route && !spoken)return {type:'answer',...wakeAnswer(text)};
+      if(!request.route&&/^(?:도커|docker|맥|맥북|mac)(?:\s*(?:운영|관리|상태|현황|컨테이너))(?:\s*(?:열어|보여|알려)(?:\s*줘)?)?[.!?]*$/i.test(spoken))
+        return {type:'panel',panel:'operations'};
+      if(!request.route&&/^(?:운영실|운영\s*센터|배포\s*현황|서버\s*관리|컴퓨터\s*관리|(?:open )?operations)(?:\s*(?:열어|보여)(?:\s*줘)?)?[.!?]*$/i.test(spoken))
+        return {type:'panel',panel:'operations'};
       if(request.route==='handoff'&&relay){
-        if(!['computer','dot','codex','call'].includes(request.target))throw new Error('작업 종류를 확인해 주세요.');
-        if(request.target==='call'&&(!/^업체 .{2,277}$/u.test(text)||text.length>280||/[\p{C}\p{Zl}\p{Zp}]/u.test(text)))
-          throw new Error('전화할 업체와 요청 내용을 확인해 주세요.');
+        if(!['computer','dot','codex','dispatch'].includes(request.target))throw new Error('작업 종류를 확인해 주세요.');
         return relay(request.target,text);
+      }
+      if(!request.route){
+        // Addressing GPT must take precedence over anything resembling a device command.
+        const question=/^(?:chat\s*gpt|gpt|지피티|챗지피티)(?:에게|한테|야|아)?[\s,:，：]+([\s\S]+)$/i.exec(spoken);
+        if(question){
+          if(!converse)throw new Error('노트북의 GPT 연결을 확인해 주세요.');
+          return {type:'answer',reply:await converse(question[1].trim(),request.conversation),motion:'nod'};
+        }
+        const via=/^(?:(?:닷|도트|dot)(?:아|야|에게|한테|(?:을)?\s*통해(?:서)?)?|via dot)[\s,:，：]+(?:(?:ask |tell )?(?:코덱스|커덱스|codex)(?:에게|한테|로)?[\s,:，：]+(?:to )?|(?=컴퓨터\s*유즈|computer use))([\s\S]+)$/i.exec(spoken);
+        if(via){
+          if(!relay)throw new Error('노트북의 Dot 전달과 Codex 연결을 확인해 주세요.');
+          return relay('dispatch',via[1].trim());
+        }
+        const secretary=/^(?:닷|도트|dot)(?:아|야|에게|한테)?[\s,:，：]+([\s\S]+)$/i.exec(spoken);
+        if(secretary&&relay)return relay('dot',secretary[1].trim());
       }
       if(hosts){
         const remote=!request.route?computerIntent(spoken,hosts.list()):
@@ -150,7 +167,7 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
         if(remote?.panel)return {type:'panel',panel:'computers'};
         if(remote)return {type:'action',reply:await hosts.run(remote.id,remote.action)};
       }
-      const commandText=englishCommand(text);
+      const commandText=englishCommand(text).replace(/^커덱스(?=에게|한테|로|아|야|[\s,:，：]|$)/,'코덱스');
       if(!request.route){
         const use=/^(?:컴퓨터\s*유즈(?:로)?|computer use)[\s,:，]+([\s\S]+)$/i.exec(spoken);
         if(use){

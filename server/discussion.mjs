@@ -1,7 +1,7 @@
 import { randomUUID, randomInt } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdtemp, open, rmdir, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, open, readFile, rmdir, unlink } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -12,6 +12,22 @@ const validText = (v, max) => typeof v === 'string' && v.trim() && v.length <= m
 const phases = { opening:'주장과 근거, 예상되는 단점을 제안하세요.',
   challenge:'앞선 다른 의견의 장점과 반론을 짚고 더 나은 대안을 제안하세요.',
   summary:'참석자들이 동의한 점, 남은 이견, 사용자가 결정할 다음 행동을 구분해 정리하세요. 없는 합의를 만들지 마세요.' };
+
+// Choose from the signed-in installation's advertised models. Never send the
+// catalog, configuration or account details to a browser or to another agent.
+export function selectGpt(models,override,vision=false){
+  const valid=id=>typeof id==='string'&&/^gpt-\d[\w.-]{0,63}$/.test(id)&&!id.includes('codex');
+  if(valid(override))return override;
+  if(Array.isArray(models))return models.find(m=>m?.visibility==='list'&&valid(m.slug)&&
+    (!vision||m.input_modalities?.includes('image')))?.slug;
+}
+async function chatModel(vision){
+  const home=process.env.CODEX_HOME||join(homedir(),'.codex');
+  let models;
+  try{models=JSON.parse(await readFile(join(home,'models_cache.json'),'utf8')).models}
+  catch{/* A fresh installation can use the CLI's default model. */}
+  return selectGpt(models,process.env.CAPTAIN_GPT_MODEL,vision);
+}
 
 // The only file allowed here is a validated camera frame in a fresh workspace.
 // Never resume a coding thread with a participant's output.
@@ -27,7 +43,9 @@ export async function codexText(cli, text, {signal, execute=run,chatOnly=false,f
     const env = {};
     for (const key of ['PATH','PATHEXT','SystemRoot','WINDIR','APPDATA','LOCALAPPDATA','USERPROFILE',
       'HOME','TEMP','TMP','TMPDIR','LANG','CODEX_HOME']) if (process.env[key]) env[key] = process.env[key];
+    const model=chatOnly&&await chatModel(!!frame);
     const chatOptions=chatOnly?[
+      ...(model?['--model',model]:[]),
       ...['unified_exec','computer_use','browser_use','in_app_browser','hooks','plugins','image_generation',
         'view_image','code_mode_host','multi_agent','remote_plugin'].flatMap(feature=>['--disable',feature]),
       '-c','model_reasoning_effort="low"','-c','approval_policy="never"',
