@@ -67,7 +67,7 @@ export async function readAvatar(classic, read=readFile) {
 }
 
 export function handler({network, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, taskReplies, saveConfig, openWifi, stopWifi, wifiStatus,
-  computers, calls, operations, automatic = () => false, avatar = readAvatar}) {
+  computers, calls, operations, controlStatus, automatic = () => false, avatar = readAvatar}) {
   const owner = !network;
   const host = network?.address || '127.0.0.1';
   const rates = new Map();
@@ -153,7 +153,7 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         if (path !== '/api/pair' && !allowed()) return fail(401,'집 Wi-Fi 자동 연결을 기다리고 있어요.');
         const wasPaired = paired();
         const summary = path==='/api/monitor' && data.op==='summary';
-        const fresh = !wasPaired || (!summary && !['/api/state','/api/replies'].includes(path));
+        const fresh = !wasPaired || (!summary && !['/api/state','/api/control-status','/api/replies'].includes(path));
         if (!await verifyHome(fresh)) return fail(403,'집 Wi-Fi를 확인해 주세요.');
         if (path !== '/api/pair' && !allowed()) return fail(401,'연결이 해제됐어요.');
         if (path !== '/api/pair' && wasPaired && !paired()) return fail(403,privateAction);
@@ -226,6 +226,11 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         case '/api/mobile-voice':
           if(!owner || data.op!=='setup' || !mobileVoice)return fail(403,'노트북에서만 설정할 수 있어요.');
           return reply(200,await mobileVoice.setup());
+        case '/api/control-status': {
+          const status=await controlStatus();
+          return reply(200,{configured:status.configured===true,
+            computerUse:['enabled','disabled'].includes(status.computerUse)?status.computerUse:'unknown'});
+        }
         case '/api/state': {
           const state = await getService({guest}).snapshot(owner);
           if (owner) return reply(200,{...state,owner,wifi:wifiStatus()});

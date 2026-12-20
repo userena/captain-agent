@@ -4,6 +4,7 @@ import {createMobileVoice} from './mobile-voice.mjs';
 import {createDirectChat} from './direct-chat.mjs';
 import {createDesktopRelay} from './desktop-relay.mjs';
 import {createDesktopReview} from './desktop-review.mjs';
+import {createControlStatus} from './control-status.mjs';
 import {createRoutines} from './routines.mjs';
 import {routineHandlers,selfCheck} from './routine-handlers.mjs';
 import {createOpsStatus} from './ops-status.mjs';
@@ -31,7 +32,7 @@ import { createPush } from './push.mjs';
 import { createOrganizer } from './organize.mjs';
 import { createStorage } from './storage.mjs';
 import { createAccess } from './access.mjs';
-import { assistant, defaults, updatePreferences, validatePreferences, queueCommand } from './assistant.mjs';
+import { assistant, defaults, updatePreferences, validatePreferences, queueCommand, enqueue } from './assistant.mjs';
 import { createDevices } from './devices.mjs';
 import { handler } from './http.mjs';
 import { isNeighbor, wifiIdentity, wifiNetwork } from './network.mjs';
@@ -75,7 +76,7 @@ export function createRuntime({
   directory = fileURLToPath(new URL('../.local/', import.meta.url)),
   cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
   chat = createDirectChat({cli}),
-  review = createDesktopReview(), dispatch = queueCommand, readTaskReply,
+  review = createDesktopReview(), dispatch = enqueue, readTaskReply,
   voiceProvider=createVoiceProvider(),allowCalls=process.env.CAPTAIN_ALLOW_KR_CALLS==='1',
 } = {}) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -85,6 +86,7 @@ export function createRuntime({
   const preferencesFile = join(directory, 'preferences.json');
   const accessFile = join(directory, 'access.json');
   let prefs = validatePreferences({ ...defaults, ...readJSON(preferencesFile, {}) });
+  const controlStatus=createControlStatus({cli,hasThread:()=>!!prefs.thread});
   const desktop=createDesktopRelay({queue:task=>dispatch(cli,prefs.thread,task),read:readTaskReply});
   const calls=createCalls({provider:voiceProvider,enabled:allowCalls,review});
   const push=createPush({dataDir:directory});
@@ -280,7 +282,7 @@ export function createRuntime({
         const url = `${tls ? 'https' : 'http'}://${network.address}:${port}/`;
         const binding = { network, identity, url, checked: Date.now(), cancel: new AbortController(), guard:powerGuard() };
         const handle = handler({
-          network, access, monitor, routines, calendar, companion, mobileVoice, computers, calls, operations, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
+          network, access, monitor, routines, calendar, companion, mobileVoice, computers, calls, operations, controlStatus, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
           automatic: () => auto && active === binding,
         });
         const server = await bind({ network, port, tls, handle });
@@ -329,7 +331,7 @@ export function createRuntime({
   }
 
   return {
-    monitor, routines, calendar, companion, mobileVoice, calls, operations, computers:{
+    monitor, routines, calendar, companion, mobileVoice, calls, operations, controlStatus, computers:{
       async manage(data){
         if(data.op==='add'&&!await verifyHome())throw new Error(homeError);
         return computers.manage(data,[prefs.pcName,...createDevices(prefs).catalog().map(d=>d.name)]);

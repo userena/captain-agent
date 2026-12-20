@@ -2,6 +2,10 @@
 
 Captain Agent에서 직접 작성한 코드는 [MIT 라이선스](LICENSE)를 따릅니다. 아래 패키지와 글꼴, 아이콘에는 각각의 라이선스가 적용됩니다.
 
+## 로컬 도구 연동
+
+[OpenAI Codex CLI](https://github.com/openai/codex)는 [Apache License 2.0](https://github.com/openai/codex/blob/main/LICENSE)으로 공개된 도구입니다. Captain Agent는 사용자가 설치한 CLI를 호출하며 바이너리를 재배포하지 않습니다. ChatGPT, Dot 및 Computer Use 서비스에는 각 서비스의 약관과 사용량 제한이 적용됩니다.
+
 ## 브라우저에 제공하는 아이콘과 글꼴
 
 서버는 설치된 패키지에서 화면에 필요한 아이콘과 글꼴을 읽어 브라우저로 보냅니다. 다음 파일에는 각 패키지의 저작권 고지와 라이선스 원문이 들어 있습니다.

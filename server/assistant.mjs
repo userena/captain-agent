@@ -45,13 +45,18 @@ export async function locateCodex() {
 }
 
 export async function queueCommand(file, thread, text, runner = exec) {
+  const {resumeUnconfirmed}=await enqueue(file,thread,text,runner);
+  return resumeUnconfirmed
+    ? 'Codex 대기열에 넣었어요. 대화가 시작됐는지 PC에서 확인해 주세요.'
+    : 'Codex 대기열에 넣었어요. 진행 상황과 결과는 연결한 대화에서 확인하세요.';
+}
+
+export async function enqueue(file,thread,text,runner=exec){
   if (!file || !uuid.test(thread)) throw new Error('PC 설정에서 Codex 대화를 연결해 주세요.');
   if (!valid(text, 5000)) throw new Error('명령이 너무 길어요.');
   try {
     const { stderr } = await runner(file, ['queue', '--thread', thread, '--message=' + text, '--resume'], cliOptions);
-    return stderr?.trim()
-      ? 'Codex 대기열에 넣었어요. 대화가 시작됐는지 PC에서 확인해 주세요.'
-      : 'Codex 대기열에 넣었어요. 진행 상황과 결과는 연결한 대화에서 확인하세요.';
+    return {resumeUnconfirmed:!!stderr?.trim()};
   } catch (e) {
     throw new Error(e.killed ? '응답 시간이 지났어요. 다시 보내기 전에 Codex 대화를 확인하세요.' :
       'Codex에 전달하지 못했어요. PC에서 로그인 상태와 대화 ID를 확인해 주세요.');
@@ -72,6 +77,22 @@ export function validatePreferences(prefs) {
 }
 
 export const defaults = { pcName:'내 컴퓨터', dot:'', thread:'', shelly:[], homeAssistant:null };
+
+// Only peel leading speech cues. Quoted instructions and names inside the
+// message stay intact. A screen request already addressed to Dot does not
+// need another Dot round trip before the normal Computer Use review.
+function screenTask(spoken){
+  const addressed=spoken.replace(/^(?:(?:닷|도트|dot)(?:아|야|에게|한테|(?:을)?\s*통해(?:서)?)?|via dot)[\s,:，：]+/i,'');
+  const task=addressed.replace(/^(?:(?:ask|tell)\s+)?(?:코덱스|커덱스|codex)(?:아|야|에게|한테|으로|로|를)?[\s,:，：]+(?:to\s+)?/i,'');
+  const delegated=task!==addressed&&/^(?:시켜서|시켜|통해서|통해)[\s,:，：]+(\S[\s\S]*)$/.exec(task);
+  const body=delegated?delegated[1]:task;
+  const use=/^(?:컴퓨터\s*유[즈스](?:로|를)?(?:\s*(?:써서|사용해(?:서)?|이용해(?:서)?|활용해(?:서)?|통해(?:서)?))?|(?:please\s+)?(?:(?:use|using)\s+)?computer[ -]+use(?:\s+to)?)[\s,:，：]+(\S[\s\S]*)$/i.exec(body);
+  if(use)return use[1].trim();
+  // With only “코덱스 시켜서”, infer screen use for clear UI verbs, never
+  // for a general request to delegate work such as running project tests.
+  if(delegated&&/^(?:(?:메모장|계산기|파일\s*탐색기|브라우저|크롬|엣지)(?:을|를)?\s*(?:열어|띄워|켜|실행해)|(?:현재\s*)?화면(?:을)?\s*(?:확인해|보여|봐))(?:\s*(?:줘요?|주세요))?[.!。~]*$/.test(body))return body;
+  return null;
+}
 
 export function updatePreferences(prefs, request) {
   const next = structuredClone(prefs);
@@ -153,7 +174,13 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
           if(!converse)throw new Error('노트북의 GPT 연결을 확인해 주세요.');
           return {type:'answer',reply:await converse(question[1].trim(),request.conversation),motion:'nod'};
         }
-        const via=/^(?:(?:닷|도트|dot)(?:아|야|에게|한테|(?:을)?\s*통해(?:서)?)?|via dot)[\s,:，：]+(?:(?:ask |tell )?(?:코덱스|커덱스|codex)(?:에게|한테|로)?[\s,:，：]+(?:to )?|(?=컴퓨터\s*유즈|computer use))([\s\S]+)$/i.exec(spoken);
+        const task=screenTask(spoken);
+        if(task){
+          const video=relay&&parseYoutube(task);
+          if(video&&video.action!=='panel')return relay('youtube',youtubeTask(video));
+          return relay?relay('computer',task):{type:'delegate',target:'computer',text:task};
+        }
+        const via=/^(?:(?:닷|도트|dot)(?:아|야|에게|한테|(?:을)?\s*통해(?:서)?)?|via dot)[\s,:，：]+(?:ask |tell )?(?:코덱스|커덱스|codex)(?:에게|한테|로)?[\s,:，：]+(?:to )?([\s\S]+)$/i.exec(spoken);
         if(via){
           if(!relay)throw new Error('노트북의 Dot 전달과 Codex 연결을 확인해 주세요.');
           return relay('dispatch',via[1].trim());
@@ -169,13 +196,6 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
       }
       const commandText=englishCommand(text).replace(/^커덱스(?=에게|한테|로|아|야|[\s,:，：]|$)/,'코덱스');
       if(!request.route){
-        const use=/^(?:컴퓨터\s*유즈(?:로)?|computer use)[\s,:，]+([\s\S]+)$/i.exec(spoken);
-        if(use){
-          const task=use[1].trim();
-          const video=relay&&parseYoutube(task);
-          if(video&&video.action!=='panel')return relay('youtube',youtubeTask(video));
-          return relay?relay('computer',task):{type:'delegate',target:'computer',text:task};
-        }
         if(/^\/?(?:닷|도트|dot|코덱스|codex)(?:에게|한테|으로|로|아|야)?(?:\s|[:,：，]|$)/i.test(commandText)){
           const handoff=parseKorean(commandText);
           if(handoff?.route)return relay?relay(handoff.route,handoff.text):{type:'delegate',target:handoff.route,text:handoff.text};

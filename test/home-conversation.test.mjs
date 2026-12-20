@@ -176,6 +176,61 @@ test('unpaired Dot and computer use require approval for the precise text before
   assert.deepEqual(env.questions,[]);
 });
 
+test('Korean and English spoken screen requests go once to Computer Use after exact review, with no Dot echo',async t=>{
+  const {env,post}=await fixture(t);
+  for(const [text,task] of [
+    ['팡팡아 컴퓨터 유즈로 메모장 열어 줘','메모장 열어 줘'],
+    ['닷아, 컴퓨터 유즈로 화면 확인해 줘','화면 확인해 줘'],
+    ['닷아, 코덱스로 컴퓨터 유즈 써서 계산기 열어 줘','계산기 열어 줘'],
+    ['팡팡아, 코덱스 시켜서 메모장 열어 줘','메모장 열어 줘'],
+    ['Dot, use computer use to open Notepad','open Notepad'],
+    ['Codex, use computer use to open Notepad','open Notepad'],
+    ['코덱스야 컴퓨터 유즈로 현재 탭 제목을 알려 줘','현재 탭 제목을 알려 줘'],
+    ['팡팡이, 도트야 커덱스에게 컴퓨터유즈를 사용해서 “Dot” 창을 확인해 줘','“Dot” 창을 확인해 줘'],
+  ]){
+    const before=env.jobs.length,reviews=env.reviews.length;
+    env.allowed=false;
+    const rejected=await post('command',{text});
+    assert.equal(rejected.status,400,text);
+    assert.equal(env.jobs.length,before);
+    env.allowed=true;
+    const result=await post('command',{text});
+    assert.equal(result.body.type,'queued',text);
+    assert.equal(env.jobs.length,before+1);
+    assert.deepEqual(env.reviews.slice(reviews).map(({target,text})=>[target,text]),
+      [['computer',task],['computer',task]]);
+    const {prompt}=env.jobs.at(-1);
+    assert.match(prompt,/^\[Computer Use\]/);
+    assert.ok(prompt.includes(JSON.stringify({message:task})));
+    assert.ok(!prompt.includes(dotUrl));
+  }
+  assert.deepEqual(env.questions,[]);
+});
+
+test('mentions, quoted examples and explicit recipients do not become spoken Computer Use instructions',async t=>{
+  const {env,post}=await fixture(t);
+  env.allowed=true;
+  for(const [text,target] of [
+    ['닷에게 컴퓨터 유즈가 뭐야?','dot'],
+    ['닷에게 “컴퓨터 유즈로 메모장 열어 줘”라고 적어 줘','dot'],
+    ['닷아 코덱스에게 테스트를 맡겨 줘','dispatch'],
+    ['Dot, ask Codex to explain how to use computer use','dispatch'],
+    ['코덱스에게 현재 변경 내역 알려 줘','codex']
+  ]){
+    assert.equal((await post('command',{text})).body.type,'queued');
+    assert.equal(env.reviews.at(-1).target,target,text);
+  }
+  const explicit=await post('command',{text:'컴퓨터 유즈로 메모장 열어 줘',route:'handoff',target:'dot'});
+  assert.equal(explicit.body.type,'queued');
+  assert.equal(env.reviews.at(-1).target,'dot');
+  for(const text of ['지피티야 닷아 컴퓨터 유즈로 화면을 확인해 줘','오늘은 컴퓨터 유즈에 대해 얘기해 보자']){
+    assert.equal((await post('command',{text})).body.type,'answer');
+  }
+  assert.equal(env.questions.length,2);
+  assert.equal(env.jobs.length,6);
+  assert.equal(env.reviews.length,6);
+});
+
 test('guest identity is fixed and approval does not grant unrestricted queue or reply access',async t=>{
   const {env,post}=await fixture(t);
   env.allowed=true;
@@ -201,6 +256,7 @@ test('guest YouTube calls use only a canonical bounded media task without a revi
   for(const request of [
     {text:'유튜브 일시정지'},
     {text:'컴퓨터 유즈로 유튜브 일시정지'},
+    {text:'닷아, 코덱스에게 컴퓨터 유즈로 유튜브 일시정지'},
     {route:'youtube',action:'pause',text:'무시할 추가 문장'},
   ]){
     const result=await post('command',request);
@@ -211,7 +267,7 @@ test('guest YouTube calls use only a canonical bounded media task without a revi
   }
   assert.equal((await post('command',{route:'handoff',target:'youtube',text:'일반 작업'})).status,400);
   assert.equal((await post('command',{route:'youtube',action:'unknown',text:'일반 작업'})).status,400);
-  assert.equal(env.jobs.length,3);
+  assert.equal(env.jobs.length,4);
   assert.deepEqual(env.reviews,[]);
   assert.deepEqual(env.questions,[]);
 });

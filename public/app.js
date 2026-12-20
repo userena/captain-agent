@@ -84,14 +84,14 @@ function caption(text){
 }
 // New touches take priority over late replies. Already recognized commands
 // still run in order, with pending ones discarded on any end of the session.
-let voiceTurn=0;
+let voiceTurn=0,screenOnce=false,screenTimeout;
 const waitingForPC=[];
 const talk=createConversation({
   language:()=>locale,
   onHear:()=>avatar.react('hear'),
   onStandby(on){$('#stage').classList.toggle('wakeOnly',on)},
   onSession(active){
-    if(!active){voiceTurn++;waitingForPC.length=0}
+    if(!active){voiceTurn++;waitingForPC.length=0;screenOnce=false;clearTimeout(screenTimeout)}
     const mic=$('#mic'),en=locale==='en-US';
     mic.innerHTML=svg(active?'MicOff':'Mic');
     mic.classList.toggle('listening',active);
@@ -99,6 +99,11 @@ const talk=createConversation({
   },
   onText(text){
     const command=stripWakeWord(text);
+    if(screenOnce){
+      talk.stop();
+      if(!command||/^(?:취소|아니|그만|멈춰|stop|cancel|never mind)[.!? ]*$/i.test(command))return caption('화면 요청을 취소했어요.');
+      return submit({route:'handoff',target:'computer',text:command},false,voiceTurn);
+    }
     if(localAction(text)||cameraAction(text))return;
     if(!command){
       const {reply,motion}=wakeAnswer(text);
@@ -605,7 +610,7 @@ function previewPose(mood){
 function settings(){
   const owner=state.admin;
   modal('설정',`
-    <p>GPT와 대화해요. “닷에게”로 비서에게 말을 전하고 “닷아, 코덱스에게”로 작업을 맡길 수 있어요.</p>
+    <p>GPT와 대화해요. “닷에게”로 비서에게 말을 전하고 “닷아, 컴퓨터 유즈로”로 Codex에 화면 작업을 맡길 수 있어요.</p>
     ${row('operations','운영실 · 서버와 배포','Network')}
     ${row('computers','내 컴퓨터 · Mac과 Windows','Laptop')}${row('concierge','대리 전화 · 예약','MessageCircle')}
     ${row('calendar','일정 관리','CalendarDays')}${row('routines','반복 작업','RefreshCw')}${row('companion','폰 · iPad 화면 연결','MonitorSmartphone')}
@@ -686,7 +691,7 @@ function screenWork(){
     <label>작업 환경<select id="screenHost"><option value="docker">Docker</option><option value="mac">Mac · Xcode</option></select></label>
     <label>작업<select id="screenJob">${['프로젝트 테스트','스테이징 배포','이전 버전 복원','서버 점검','DB 백업'].map((title,i)=>'<option value="'+i+'">'+title+'</option>').join('')}</select></label>
     <label>프로젝트 이름 (선택)<input id="screenProject" maxlength="48" autocomplete="off" placeholder="현재 프로젝트"></label>
-    <label><input id="viaDot" type="checkbox" checked> Dot에 전달 후 Codex 실행</label>
+    <label><input id="viaDot" type="checkbox"> 내 Dot에도 먼저 접수 요청</label>
     <p>선택하면 프로젝트 이름과 작업 요청을 내 Dot에 보냅니다. 해제하면 Codex에 바로 요청해요. Mac은 노트북에서 접근 가능한 연결이 필요해요.</p>
     ${button('sendScreen','작업 요청','SquareTerminal','primary')}${button('operations','돌아가기','','soft')}`);
   $('#sheetBody [data-do="sendScreen"]').onclick=e=>{
@@ -700,19 +705,35 @@ function screenWork(){
   };
 }
 
+async function controlStatus(){
+  const mark=$('#controlStatus');
+  if(!mark)return;
+  try{
+    const status=await api('control-status');
+    if(!mark.isConnected)return;
+    mark.textContent=!status.configured?'노트북에서 Codex 작업 대화를 설정해 주세요.':
+      status.computerUse==='enabled'?'Codex 대화 설정됨 · 컴퓨터 유즈 켜짐':
+      status.computerUse==='disabled'?'노트북의 Codex에서 컴퓨터 유즈를 켜 주세요.':'컴퓨터 유즈 설정을 확인하지 못했어요.';
+  }catch{if(mark.isConnected)mark.textContent='노트북 연결 상태를 확인하지 못했어요.'}
+}
+
 function delegate(text='',target='choice'){
   const computer=target==='computer'||target==='choice';
   const codex=target==='codex';
   modal(codex?'Codex에게 부탁하기':target==='dot'?'내 Dot에게 부탁하기':'컴퓨터 유즈',
-    `<p>평소에는 GPT가 답해요. “닷에게”는 대화 전달, “닷아, 코덱스에게”는 전달 후 작업 실행이에요.</p>
-    ${computer?`<label><input type="checkbox" id="useComputer" checked> Codex에 화면 조작 요청</label><label><input id="passToDot" type="checkbox" checked> 먼저 내 Dot에 작업 내용 전송</label><p>연결된 대화에 지시를 보냅니다. PC에서 Computer Use 도구와 권한이 필요하며, 결과는 답장으로 확인하세요.</p>`:''}
+    `${computer?`<p id="controlStatus" role="status">Codex 연결을 확인하고 있어요…</p>
+    ${button('controlVoice','음성으로 화면 작업 요청','Mic','primary')}
+    <p>한 번 말하면 Codex가 이 노트북에서 작업해요. 예를 들어 “계산기 열어 줘”라고 말하세요. 전송 전에 “취소”라고 말해도 돼요.</p>
+    <label><input type="checkbox" id="useComputer" checked> 입력한 작업에 컴퓨터 유즈 사용</label>
+    <label><input id="passToDot" type="checkbox"> 입력한 요청을 먼저 내 Dot에도 전송</label>`:'<p>요청할 내용을 입력해 주세요.</p>'}
     <textarea id="task" maxlength="1400" aria-label="작업 내용" placeholder="예시) 내 PC에서 이번 주에 수정한 문서 목록을 정리해 줘">${safe(text)}</textarea>
     ${target!=='dot'?button('queue','노트북에 작업 요청','SquareTerminal','primary'):''}
     ${!codex?button('sendDot','내 Dot에 보내기','MessageCircle',target==='dot'?'primary':'soft')+button('draftDot','Dot에 전달할 내용 보기','Copy','soft'):''}
     ${state.paired===false?'<p>Dot 전송이나 자유 형식 작업을 요청하면 노트북에 실행할 내용이 표시돼요.</p>':''}
-    <p>Dot의 컴퓨터 접근은 ChatGPT 데스크톱의 Dot 프로필에서 허용해 주세요. Codex를 선택하면 PC 설정에 지정한 기존 대화로 명령이 전달됩니다.</p>
+    <details><summary>ChatGPT Dot에서 말하려면</summary><p>데스크톱 ChatGPT의 Dot에서 이 컴퓨터를 연결한 뒤, Dot 음성 통화에서 “팡팡아, 이 노트북의 Codex에 컴퓨터 유즈로 계산기를 열어 달라고 해 줘”라고 말해 보세요. 여기서 시작한 음성 요청은 Codex로 바로 갑니다.</p></details>
     <a href="https://help.openai.com/en/articles/20001530-getting-started-with-your-dot" target="_blank" rel="noreferrer">Dot 연결 방법 보기 ↗</a>`);
-  if(!text)$('#task').focus();
+  if(computer)void controlStatus();
+  else if(!text)$('#task').focus();
 }
 async function makeDraft(text){
   if(!text)return notify('전달할 내용을 입력해 주세요.');
@@ -773,6 +794,17 @@ async function act(el){
   if(action==='computers')return computers.list();
   if(action==='operations')return actions.operations();
   if(action==='screenWork')return screenWork();
+  if(action==='controlVoice'){
+    if(busy)return notify('먼저 보낸 요청을 기다리고 있어요.');
+    if(!window.isSecureContext)return voiceControls.setup();
+    focusCaptain();
+    screenOnce=true;
+    screenTimeout=setTimeout(()=>{
+      if(screenOnce){talk.stop();caption('시간이 지나 화면 요청을 취소했어요.')}
+    },25000);
+    caption('Codex · 화면 작업 한 가지를 말씀해 주세요.');
+    return talk.start();
+  }
   if(action==='concierge')return concierge('전화 및 예약');
   const checks={checkServer:'서버 상태 알려 줘',checkDb:'디비 상태 확인해 줘',checkApp:'앱 테스트 돌려 줘'};
   if(Object.hasOwn(checks,action))return submit({text:checks[action]});
