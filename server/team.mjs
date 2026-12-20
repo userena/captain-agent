@@ -29,7 +29,7 @@ function card(profile){
 
 export function teamRouter({prefs,cli,queue,guest=false,adapter,agentPrefs}){
   return async ({op,task,mode,id,turnId,confirm,profile}={})=>{
-    if(guest||!prefs.thread||!cli)throw new Error('개인 인증과 PC의 Codex 대화 연결을 확인해 주세요.');
+    if(guest||!prefs.thread||!cli)throw new Error('노트북에서 Codex 대화 연결을 확인해 주세요.');
     const query=adapter??(async data=>(await import('./agents.mjs')).agents(data));
     const scope={cli,thread:prefs.thread};
     if(op==='list'){

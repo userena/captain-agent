@@ -233,7 +233,7 @@ export function createRuntime({
       await requireHome();return computers.run(id,action);
     }};
     return assistant({ prefs, guard, guest, converse, relay, ops, hosts, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
-      queue: async () => { throw new Error('개인 명령은 PC에서 받은 코드로 연결해 주세요.'); },
+      queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,
       async list() {
@@ -308,12 +308,13 @@ export function createRuntime({
       const qr = await QRCode.toDataURL(url, { width: 288, margin: 4, errorCorrectionLevel: 'M' });
       if (start !== epoch || !active) throw new Error(homeError);
       if (Object.hasOwn(options, 'auto') && options.auto !== auto) {
-        if(!options.auto)push.revokeHome();
+        if(!options.auto){push.revokeHome();companion.resetHome()}
         save(sessions, options.auto);
         access.cancelCode();
         active.guard=powerGuard();
       }
-      return auto && options.code !== true ? { url, qr, auto } : { url, qr, ...access.issue() };
+      if(options.code===false || (auto && options.code!==true))return {url,qr,auto};
+      return {url,qr,...access.issue()};
     } finally {
       opening = false;
     }

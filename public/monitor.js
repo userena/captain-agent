@@ -37,7 +37,7 @@ export function createAlerts({api,getState,modal,notify,respond,safe,svg,row,sav
       const message=home?summary(data):'새로 확인할 이상 징후가 '+unread+'건 있어요. 감시 화면에서 확인해 주세요.';
       if(!canSpeak()||window.speechSynthesis?.speaking||window.speechSynthesis?.pending||
           ['listening','speaking','thinking'].includes($('#stage')?.dataset.mood)){
-        if(noticed!==latest&&!$('#sheet')?.open&&!$('#pair')?.open){noticed=latest;notify(message)}
+        if(noticed!==latest&&!$('#sheet')?.open&&!$('#offline')?.open){noticed=latest;notify(message)}
         return;
       }
       mark(latest);

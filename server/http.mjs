@@ -57,7 +57,7 @@ async function payload(req,limit=16384) {
   } catch { throw new Error('잘못된 요청이에요.'); }
 }
 
-const privateAction = '개인 명령과 답장은 PC에서 받은 연결 코드가 필요해요.';
+const privateAction = '원본 기록과 개인 설정은 노트북에서 관리해요. 작업은 운영실이나 Codex로 요청해 주세요.';
 export async function readAvatar(classic, read=readFile) {
   for(const file of classic ? ['avatar.webp'] : ['avatar-hd.webp','avatar.webp']){
     try { return await read(new URL('../.local/'+file,import.meta.url)); }
@@ -150,7 +150,7 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         return reply(200,await computers.manage(data));
       }
       if (!owner) {
-        if (path !== '/api/pair' && !allowed()) return fail(401,'PC와 먼저 연결해 주세요.');
+        if (path !== '/api/pair' && !allowed()) return fail(401,'집 Wi-Fi 자동 연결을 기다리고 있어요.');
         const wasPaired = paired();
         const summary = path==='/api/monitor' && data.op==='summary';
         const fresh = !wasPaired || (!summary && !['/api/state','/api/replies'].includes(path));
@@ -161,7 +161,7 @@ export function handler({network, verifyHome, access, getService, monitor, routi
           const cookie=access.pair(data.code,address,secure);
           if (!cookie) {
             monitor?.failedPairing();
-            return fail(401,'코드가 맞지 않거나 만료됐어요. PC에서 새 코드를 받아 주세요.');
+            return fail(401,'기존 연결이 만료됐어요. 집 Wi-Fi에서 앱을 다시 열어 주세요.');
           }
           res.setHeader('Set-Cookie',cookie);
           return reply(200,{ok:true});
@@ -186,10 +186,16 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         try{return reply(200,await calls(data,{caller,secure:owner||secure,authorized,signal:controller.signal}))}
         finally{res.off?.('close',abort)}
       }
-      if (path==='/api/calendar'||path==='/api/companion'||path==='/api/routines') {
+      if(path==='/api/companion'){
+        if(guest){
+          if(!secure||!companion?.home||!stillAuthorized())return fail(403,'집 Wi-Fi의 HTTPS 주소에서 화면 연결을 열어 주세요.');
+          return reply(200,await companion.home(data,caller));
+        }
+        return reply(200,await companion.request(data,caller));
+      }
+      if (path==='/api/calendar'||path==='/api/routines') {
         if(guest)return fail(403,privateAction);
         if(path==='/api/calendar')return reply(200,await calendar.request(data));
-        if(path==='/api/companion')return reply(200,await companion.request(data,caller));
         if(!owner&&!['status','pause','remove'].includes(data.op))return fail(403,'PC에서만 시작할 수 있어요.');
         return reply(200,await routines.request(data,owner));
       }

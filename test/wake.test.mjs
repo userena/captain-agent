@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { runInNewContext } from 'node:vm';
 import { createWake } from '../tools/wake.mjs';
 
 const config = { bind: '172.30.1.30', broadcast: '172.30.1.255', mac: '02:13:24:35:46:57' };
@@ -37,6 +38,8 @@ function setup(options = {}, iface = nic, error = null) {
     assert.equal(page.status, 200);
     assert.equal(page.headers.get('cache-control'), 'no-store');
     assert.ok(!page.body.includes(config.mac));
+    assert.ok(!page.body.includes(wake.code));
+    assert.doesNotMatch(page.body,/<input|연결 코드/);
     assert.match(page.body, /깨우기/);
     return page.body.match(/data-ticket="([a-f\d]+)"/)[1];
   }
@@ -54,7 +57,29 @@ test('only a unicast target and the actual private interface broadcast are accep
   assert.throws(() => setup({}, { ...nic, internal: true }));
   const { wake } = setup();
   assert.equal(wake.url, 'http://172.30.1.30:4378/');
-  assert.match(wake.code, /^\d{8}$/);
+  assert.match(wake.code, /^[a-f0-9]{48}$/);
+  assert.equal(wake.launchUrl,wake.url+'#'+wake.code);
+});
+
+test('opening the private wake link clears the fragment and waits for a deliberate button press',async()=>{
+  const {wake,request,calls}=setup();
+  const page=await request({method:'GET',path:'/'});
+  const script=page.body.match(/<script nonce="[^"]+">([\s\S]+?)<\/script>/)[1];
+  const form={dataset:{ticket:page.body.match(/data-ticket="([a-f\d]+)"/)[1]},querySelector:()=>({})};
+  const reply={},location=new URL(wake.launchUrl);
+  runInNewContext(script,{
+    location,history:{replaceState(_state,_title,url){location.href=new URL(url,location).href}},
+    document:{querySelector:s=>s==='form'?form:reply},
+    fetch:async(path,options)=>{
+      const r=await request({path,nonce:options.headers['X-Pang-Wake'],data:JSON.parse(options.body)});
+      return {ok:r.status===200,json:async()=>r.body};
+    },
+  });
+  assert.equal(location.href,wake.url);
+  assert.deepEqual(calls,[]);
+  await form.onsubmit({preventDefault(){}});
+  assert.match(reply.textContent,/신호.*확인/);
+  assert.equal(calls.length,4);
 });
 
 test('only a fresh same-origin authenticated POST can send one 102-byte packet to fixed UDP 9', async () => {

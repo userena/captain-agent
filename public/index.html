@@ -117,14 +117,12 @@
     <div id="sheetBody"></div>
     <p id="sheetError" role="alert" hidden></p>
   </dialog>
-  <dialog id="pair" aria-labelledby="pair-title">
-    <div class="brand"><span>Captain Agent</span></div>
-    <form id="pairForm" class="stack">
-      <h2 id="pair-title">내 PC와 연결하기</h2>
-      <p>PC에서 Wi-Fi 버튼을 눌러 8자리 코드를 받으세요. 자동 연결을 켰다면 아래에서 다시 확인하세요.</p>
-      <input name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{8}" maxlength="8" placeholder="00000000" aria-label="연결 코드">
-      <button class="primary">연결하기</button><button type="button" id="reconnect" class="soft">자동 연결 다시 확인</button><p class="error" role="alert"></p>
-    </form>
+  <dialog id="offline" aria-labelledby="offline-title">
+    <div class="stack">
+      <h2 id="offline-title">노트북에 다시 연결 중이에요</h2>
+      <p>집 Wi-Fi에 연결되면 자동으로 돌아와요. 연결이 오래 걸리면 노트북에서 앱이 실행 중이고 집 Wi-Fi 자동 연결이 켜져 있는지 확인하세요.</p>
+      <button type="button" id="reconnect" class="soft">지금 다시 연결</button>
+    </div>
   </dialog>
   <button id="eyeStatus" data-do="stopEyes" aria-label="카메라 끄기" hidden><span></span><i data-icon="X"></i></button>
   <button id="calendarAlert" hidden aria-live="polite"></button>

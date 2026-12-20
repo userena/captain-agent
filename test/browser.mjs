@@ -457,11 +457,40 @@ try {
   await page.goto(origin+'/#calendar');
   await page.getByText('이 브라우저에만 저장',{exact:false}).waitFor();
   await click('닫기');
-  assert.equal(await $('#pair').isVisible(),false);
+  assert.equal(await $('#pair, #pairForm, [autocomplete="one-time-code"]').count(),0);
   await page.goto(origin+'/#pair');
-  await $('#pair').waitFor();
-  await $('#reconnect').click();
-  await $('#pair').waitFor({state:'hidden'});
+  await page.waitForFunction(()=>location.hash===''&&!document.querySelector('dialog[open]'));
+  await page.goto(origin+'/#agents');
+  await $('#task').waitFor();
+  await click('닫기');
+  await page.goto(origin+'/#routines');
+  await $('#task').waitFor();
+  assert.match(await $('#task').inputValue(),/반복 작업/);
+  await click('닫기');
+  await page.goto(origin+'/#lab');
+  await $('#opsAgain').waitFor();
+  await click('닫기');
+  // A cold start and a lost session during a command both recover by reading
+  // state only. Neither a device credential nor a replay is allowed.
+  let attempts=0,pairRequests=0;
+  await page.route('**/api/pair',r=>{pairRequests++;return r.abort()});
+  const disconnected=r=>r.fulfill({status:401,json:{error:'연결이 해제됐어요.'}});
+  await page.route('**/api/state',r=>++attempts===1?disconnected(r):r.fallback());
+  await page.reload();
+  await $('#offline').waitFor();
+  await $('#offline').waitFor({state:'hidden'});
+  assert.ok(attempts>=2);
+  await reveal();
+  let sent=0;
+  await page.route('**/api/command',r=>{sent++;return disconnected(r)});
+  await $('#input').fill('지피티야, 안녕');
+  await click('전송');
+  await $('#offline').waitFor();
+  await $('#offline').waitFor({state:'hidden'});
+  assert.equal(sent,1);
+  assert.equal(pairRequests,0);
+  assert.equal(await $('#connection span').textContent(),'PC 연결됨');
+  assert.equal(await $('#pair, #pairForm, [autocomplete="one-time-code"]').count(),0);
   assert.deepEqual(errors,[]);
   console.log('10 viewports, active sprite, storage, Korean speech doubles, Windows status, history, Dot draft, configuration and removal passed.');
 }finally{

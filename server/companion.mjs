@@ -1,4 +1,5 @@
 import {randomBytes,randomUUID} from 'node:crypto';
+import {isIPv4} from 'node:net';
 
 const activeMs=12000, commandMs=10000, sessionMs=15*60000;
 const valid=(s,n)=>typeof s==='string' && !!s.trim() && s.length<=n && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(s);
@@ -11,6 +12,14 @@ const fields={
 // Caller identities come exclusively from the authenticated HTTP connection.
 // A public screen ID cannot serve as either an identity or a tab's private session.
 export function createCompanion({now=Date.now}={}){
+  const personal=group(now,false),home=group(now,true);
+  return {request:personal.request,home:home.request,resetHome:home.reset,
+    reset(){personal.reset();home.reset()}};
+}
+
+// The HTTP handler selects a group, never the posted data. Separate maps
+// isolate names, quotas, device discovery, commands and acknowledgements.
+function group(now,home){
   const screens=new Map();
   function finish(screen,state){
     if(!screen.pending)return;
@@ -23,7 +32,9 @@ export function createCompanion({now=Date.now}={}){
     screens.delete(screen.caller);
   }
   function request(data,caller){
-    if(typeof caller!=='string'||(caller!=='owner'&&!/^[a-f0-9]{64}$/i.test(caller)))throw new Error('기기를 먼저 인증해 주세요.');
+    const allowed=typeof caller==='string'&&(home?caller.startsWith('guest:')&&isIPv4(caller.slice(6)):
+      caller==='owner'||/^[a-f0-9]{64}$/i.test(caller));
+    if(!allowed)throw new Error('이 화면의 연결 상태를 다시 확인해 주세요.');
     caller=caller.toLowerCase();
     const op=data?.op;
     if(typeof op!=='string'||!Object.hasOwn(fields,op)||Object.keys(data).some(k=>k!=='op'&&!fields[op].includes(k)))
@@ -31,7 +42,7 @@ export function createCompanion({now=Date.now}={}){
     const time=now();
     const online=screen=>screen.until>time;
     for(const screen of screens.values()){
-      if(screen.seen+sessionMs<=time){remove(screen);continue}
+      if(screen.seen+sessionMs<=time||home&&!online(screen)){remove(screen);continue}
       if(screen.pending&&(!online(screen)||screen.pending.expires<=time))finish(screen,'expired');
       for(const [id,at] of screen.requests)if(time-at>=60000)screen.requests.delete(id);
     }
@@ -47,7 +58,7 @@ export function createCompanion({now=Date.now}={}){
     }else if(!me||data.session!==me.session){
       return {joined:false,devices:[],reply:'참여가 끝났어요. 이 화면에서 다시 참여해 주세요.'};
     }
-    if(op==='leave'){
+    if(op==='leave'||home&&op==='pause'){
       remove(me);
       return {joined:false,devices:[],reply:'이 화면의 참여를 해제했어요.'};
     }
@@ -59,7 +70,7 @@ export function createCompanion({now=Date.now}={}){
     if(op==='send'){
       const {target,action,text,requestId}=data;
       if(!online(me))throw new Error('이 화면의 연결을 다시 확인해 주세요.');
-      if(!actions.includes(action)||!valid(requestId,64)||!/^[a-f0-9-]{16,64}$/i.test(requestId)||
+      if(!actions.includes(action)||home&&action==='speak'||!valid(requestId,64)||!/^[a-f0-9-]{16,64}$/i.test(requestId)||
         (action==='speak'?!valid(text,120):text!==undefined))throw new Error('화면 동작과 읽어 줄 내용을 확인해 주세요.');
       if(!me.requests.has(requestId)){
         const to=[...screens.values()].find(s=>s.id===target&&online(s)&&s!==me);

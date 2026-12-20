@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createCompanion} from '../server/companion.mjs';
+import {handler} from '../server/http.mjs';
+import {createCompanionPanel} from '../public/companion.js';
 
 const phoneKey='a'.repeat(64),tabletKey='b'.repeat(64);
 function setup(){
@@ -109,4 +111,115 @@ test('the command vocabulary cannot execute code or address arbitrary devices',(
     phone.call('ack',{id:receipt.id,ok:true});
   }
   assert.throws(()=>send(),/잠시/);
+});
+
+function homeFixture(){
+  const existing=setup();
+  const {server}=existing;
+  const network={address:'192.168.24.1',netmask:'255.255.255.0'};
+  const state={automatic:true,home:true};
+  const handle=handler({network,companion:server,automatic:()=>state.automatic,verifyHome:async()=>state.home,
+    access:{verify:cookie=>cookie==='private',client:()=>phoneKey}});
+  async function post(data,{peer='192.168.24.10',secure=true,cookie}={}){
+    const host=network.address+':4378';
+    const reply={};
+    await handle({method:'POST',url:'/api/companion',socket:{remoteAddress:peer,encrypted:secure,localPort:4378},
+      headers:{host,origin:(secure?'https':'http')+'://'+host,'content-type':'application/json','x-captain-agent':'1',cookie},
+      async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify(data))}},
+      {setHeader(){},writeHead(status){reply.status=status},end(raw){reply.body=JSON.parse(raw)}});
+    return reply;
+  }
+  return {...existing,state,post};
+}
+
+test('home participation requires explicit join over verified automatic HTTPS and never changes personal membership',async()=>{
+  const {state,post,phone,pc,server}=homeFixture();
+  const join={op:'join',name:'모바일'};
+  for(const caller of ['owner',phoneKey,'guest','guest:host','guest:invalid']){
+    assert.throws(()=>server.home(join,caller));
+  }
+  assert.throws(()=>server.request(join,'guest:192.168.24.10'));
+  assert.equal((await post(join,{secure:false})).status,403);
+  assert.equal((await post(join,{peer:'192.168.90.1'})).status,403);
+  state.automatic=false;
+  assert.equal((await post(join)).status,401);
+  state.automatic=true;state.home=false;
+  assert.equal((await post(join)).status,403);
+  state.home=true;
+  assert.equal((await post({...join,caller:'owner'})).status,400);
+  assert.equal((await post({op:'poll',session:phone.session})).body.joined,false);
+  const guest=await post(join);
+  assert.equal(guest.status,200);
+  assert.deepEqual(guest.body.devices,[]);
+  assert.equal((await post({op:'poll',session:guest.body.session},{cookie:'private'})).body.joined,false);
+  const personal=(await post({op:'poll',session:phone.session},{cookie:'private'})).body;
+  assert.equal(personal.joined,true);
+  assert.equal(personal.devices.some(peer=>peer.id===pc.id),true);
+  assert.equal(personal.devices.some(peer=>peer.id===guest.body.id),false);
+  assert.throws(()=>pc.call('send',{action:'chime',target:guest.body.id,requestId:'a'.repeat(32)}));
+  server.resetHome();
+  assert.equal((await post({op:'poll',session:guest.body.session})).body.joined,false);
+  assert.equal(phone.poll().joined,true);
+});
+
+test('home peers exchange foreground controls only, without disclosing sessions, addresses or raw text',async()=>{
+  const {post,pc,tick,server}=homeFixture();
+  const other={peer:'192.168.24.11'};
+  const a=(await post({op:'join',name:'phone'})).body;
+  const b=(await post({op:'join',name:'tablet'},other)).body;
+  assert.deepEqual(b.devices,[{id:a.id,name:a.name}]);
+  const poll=async()=>(await post({op:'poll',session:b.session},other)).body;
+  assert.equal((await post({op:'poll',session:a.session},other)).body.joined,false);
+  let counter=0;
+  const send=(action,fields={})=>post({op:'send',session:a.session,target:b.id,action,
+    requestId:(++counter).toString(16).padStart(32,'0'),...fields});
+  for(const action of ['speak','camera','microphone','openURL','exec','shutdown']){
+    assert.equal((await send(action,action==='speak'?{text:'open settings'}:{})).status,400);
+  }
+  assert.equal((await send('chime',{text:'unexpected'})).status,400);
+  assert.equal((await send('dashboard',{target:pc.id})).status,400);
+  for(const action of ['dashboard','character','chime']){
+    const sent=await send(action);
+    assert.equal(sent.status,200);
+    const received=await poll();
+    assert.equal(received.command.action,action);
+    assert.equal(received.command.id,sent.body.receipt.id);
+    for(const secret of [a.session,b.session,other.peer,'guest:',phoneKey])assert.ok(!JSON.stringify([sent,received]).includes(secret));
+    await post({op:'ack',session:b.session,id:received.command.id,ok:true},other);
+  }
+  await send('character');
+  tick(10000);
+  assert.equal((await poll()).command,undefined);
+  await post({op:'pause',session:b.session},other);
+  assert.equal((await poll()).joined,false);
+  tick(2001);
+  assert.equal((await post({op:'poll',session:a.session})).body.joined,false);
+  const again=(await post({op:'join',name:'phone'})).body;
+  server.reset();
+  assert.equal((await post({op:'poll',session:again.session})).body.joined,false);
+});
+
+test('opening the home screen panel does not join it, request media, or act on a synthetic form submission',async t=>{
+  const submit={disabled:false};
+  const form={isConnected:true,querySelector:()=>submit,elements:{name:{value:'test'}}};
+  const pane={isConnected:true,closest:()=>({open:true}),querySelector:()=>form};
+  const fake={document:{addEventListener(){},hidden:false,querySelector:()=>pane},
+    window:{addEventListener(){}},location:{protocol:'https:'}};
+  for(const [key,value] of Object.entries(fake)){
+    const prior=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>{if(prior)Object.defineProperty(globalThis,key,prior);else delete globalThis[key]});
+  }
+  const api=t.mock.fn(async()=>{throw new Error('mock')});
+  const modal=t.mock.fn();
+  const panel=createCompanionPanel({getState:()=>({auto:true,paired:false,owner:false}),api,modal,
+    notify(){},svg:()=>'',safe:s=>s,close(){}});
+  panel.open();
+  assert.equal(api.mock.callCount(),0);
+  assert.match(modal.mock.calls[0].arguments[1],/이 화면 참여/);
+  assert.doesNotMatch(modal.mock.calls[0].arguments[1],/인증|연결 코드/);
+  await form.onsubmit({preventDefault(){},isTrusted:false,submitter:submit});
+  assert.equal(api.mock.callCount(),0);
+  await form.onsubmit({preventDefault(){},isTrusted:true,submitter:submit});
+  assert.deepEqual(api.mock.calls[0].arguments,['companion',{op:'join',name:'test'}]);
 });

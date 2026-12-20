@@ -227,6 +227,16 @@ test('concurrent requests share only in-flight Windows profile checks', async t 
   assert.equal(probes, 3);
 });
 
+test('home controls return only an address and QR, including when switching automatic access off',async t=>{
+  const runtime=fixture(t).start();
+  for(const auto of [true,false,true]){
+    const result=await runtime.openWifi({auto,code:false});
+    assert.deepEqual(Object.keys(result).sort(),['auto','qr','url']);
+    assert.equal(result.auto,auto);
+    assert.equal(runtime.access.count(),0);
+  }
+});
+
 test('automatic access is opt-in, survives pairing and restart, and revocation clears it', async t => {
   const { start, env, directory } = fixture(t);
   const runtime = start();

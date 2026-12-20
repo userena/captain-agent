@@ -1,6 +1,6 @@
 // Copy this single file onto an always-on machine on the same home network.
 // node wake.mjs --mac 02:13:24:35:46:57 --broadcast 172.30.1.255 --bind 172.30.1.30
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { createServer } from 'node:http';
 import { isIPv4 } from 'node:net';
@@ -69,7 +69,7 @@ export function createWake(config, { interfaces = networkInterfaces, socket = cr
   const home = subnet(config, interfaces());
   const host = bind + ':' + port;
   const origin = 'http://' + host;
-  const code = randomInt(100_000_000).toString().padStart(8, '0');
+  const code = secret();
   const clients = new Map();
   let nextWake = 0;
 
@@ -101,7 +101,7 @@ export function createWake(config, { interfaces = networkInterfaces, socket = cr
         ...headers, 'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
       });
-      return res.end(page(nonce, peer.ticket, paired));
+      return res.end(page(nonce, peer.ticket));
     }
     if (req.url !== '/wake' || req.method !== 'POST') return respond(404, '없는 기능이에요.');
     if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') return respond(403, '앱에서 다시 요청해 주세요.');
@@ -127,7 +127,7 @@ export function createWake(config, { interfaces = networkInterfaces, socket = cr
       if (peer.misses >= 6) return respond(429, '5분 뒤에 다시 시도해 주세요.', { ticket });
       if (data.code !== code) {
         peer.misses++;
-        return respond(401, '릴레이 화면에 있는 연결 코드를 확인해 주세요.', { ticket });
+        return respond(401, '깨우기 도구가 표시한 최신 전용 링크를 열어 주세요.', { ticket });
       }
     }
     if (nextWake > now()) return respond(429, '너무 빠르게 요청했어요. 10초 뒤에 다시 시도해 주세요.', { ticket });
@@ -144,10 +144,10 @@ export function createWake(config, { interfaces = networkInterfaces, socket = cr
     }
     return respond(200, '깨우기 신호를 보냈어요. PC가 켜졌는지는 아직 확인할 수 없어요.', { ticket });
   }
-  return { handle, code, url: origin + '/', port };
+  return { handle, code, url: origin + '/', launchUrl: origin + '/#' + code, port };
 }
 
-function page(nonce, ticket, paired) {
+function page(nonce, ticket) {
   return `<!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -162,12 +162,10 @@ background:linear-gradient(160deg,#fff,#fff1fa);box-shadow:0 0 0 1px #cb6fa5,0 6
 b{font:bold italic 25px/1.2 "Arial Black",sans-serif;color:#cd0e72;letter-spacing:-1px;text-shadow:2px 2px #ffc4e3}
 svg{display:block;margin:12px auto 0;width:175px;max-height:21vh;filter:drop-shadow(0 4px 0 #e596c544)}
 h1{font-size:26px;letter-spacing:-1.3px;margin:10px 0 6px}p{font-size:15px;color:#704966;margin:0 0 17px}
-label{display:block;font-size:14px;font-weight:bold}label[hidden]{display:none}
-input,button{display:block;width:100%;font:inherit;border-radius:17px;padding:15px;text-align:center;min-height:58px}
-input{border:1px solid #e8b4d1;font-size:20px;letter-spacing:6px;margin:7px 0 12px;color:#652052}
+button{display:block;width:100%;font:inherit;border-radius:17px;padding:15px;text-align:center;min-height:58px}
 button{background:linear-gradient(#ff85c6 0%,#f54ba6 46%,#dc137e 47%,#eb3896 100%);border:2px solid white;color:white;cursor:pointer;
 box-shadow:0 0 0 1px #cd0e72,0 4px #b40962;font-weight:800;font-size:19px;text-shadow:0 1px 3px #941450}
-button:active{translate:0 2px}button:disabled{opacity:.6}button:focus-visible,input:focus-visible{outline:3px solid #6035ce;outline-offset:4px}
+button:active{translate:0 2px}button:disabled{opacity:.6}button:focus-visible{outline:3px solid #6035ce;outline-offset:4px}
 #reply{display:block;font-size:14px;min-height:3em;margin-top:20px;color:#802c5d}
 </style></head><body><main>
 <b>Captain Agent ✧</b>
@@ -182,23 +180,22 @@ button:active{translate:0 2px}button:disabled{opacity:.6}button:focus-visible,in
 <h1>우리 집 PC 깨우기</h1>
 <p>같은 집 네트워크에 있는 내 컴퓨터에<br>전원 켜기 신호를 보내요.</p>
 <form data-ticket="${ticket}">
-<label ${paired ? 'hidden' : ''}>릴레이에 표시된 연결 코드 8자리
-<input type="password" inputmode="numeric" autocomplete="off" maxlength="8" pattern="[0-9]{8}" ${paired ? 'disabled' : 'required'}></label>
 <button>PC 깨우기</button></form>
 <output id="reply" aria-live="polite">PC가 원격 켜기를 지원하고<br>유선 네트워크에 연결돼 있어야 해요.</output></main>
 <script nonce="${nonce}">
-const form=document.querySelector('form'),button=form.querySelector('button'),field=form.querySelector('input'),reply=document.querySelector('#reply');
+const form=document.querySelector('form'),button=form.querySelector('button'),reply=document.querySelector('#reply');
+let access=location.hash.slice(1);
+if(location.hash)history.replaceState(null,'',location.pathname);
 form.onsubmit=async event=>{
   event.preventDefault();
   button.disabled=true;
   reply.textContent='신호를 보내고 있어요…';
   try{
     const res=await fetch('/wake',{method:'POST',headers:{'Content-Type':'application/json','X-Pang-Wake':form.dataset.ticket},
-      body:JSON.stringify(field.disabled?{}:{code:field.value})});
+      body:JSON.stringify(/^[a-f0-9]{48}$/.test(access)?{code:access}:{})});
     const response=await res.json();
     if(response.ticket)form.dataset.ticket=response.ticket;
-    if(res.ok){field.value='';field.disabled=true;field.parentNode.hidden=true}
-    if(res.status===401){field.disabled=false;field.required=true;field.parentNode.hidden=false;field.focus()}
+    if(res.ok)access='';
     reply.textContent=response.reply;
   }catch{reply.textContent='릴레이에 연결할 수 없어요. 집 네트워크를 확인해 주세요.'}
   finally{button.disabled=false}
@@ -214,8 +211,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const server = createServer({ requestTimeout: 8000, headersTimeout: 5000 }, relay.handle);
     server.on('error', () => { console.error('주소나 포트를 사용할 수 없어요.'); process.exitCode = 1; });
     server.listen(relay.port, values.bind, () => {
-      console.log('Captain Agent PC 깨우기  ' + relay.url + '\n연결 코드  ' + relay.code);
-      console.log('신뢰하는 집 네트워크에서만 사용하세요. 공유기 포트 포워딩은 열지 마세요.');
+      console.log('Captain Agent PC 깨우기  ' + relay.launchUrl);
+      console.log('이 링크는 공개하지 마세요. 신뢰하는 집 네트워크에서만 사용하고 공유기 포트 포워딩은 열지 마세요.');
     });
   } catch (err) {
     console.error(err.message);

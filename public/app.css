@@ -128,7 +128,6 @@ dialog hr{width:100%;border:none;border-top:1px solid var(--edge)}
 .record{border-bottom:1px solid var(--edge);padding-bottom:14px}
 .record time{font-size:13px;color:var(--muted)}
 .record strong{display:block;margin:3px 0}
-#pair input{font-size:26px;text-align:center;letter-spacing:.2em}
 @media(max-width:1000px){
   .wrap{width:94%}.brand{font-size:32px}nav button{font-size:14px;gap:5px;padding:0 11px}
   .shortcut{flex-direction:column;min-height:94px;gap:6px;font-size:15px}

@@ -6,10 +6,12 @@ const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toStr
 
 export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,showCharacter,showDashboard,speak}){
   let current,pane,timer,audio,generation=0;
-  const authenticated=()=>{
+  const group=()=>{
     const state=getState();
-    return !!state&&!state.guest&&(state.owner===true||state.paired===true||
-      (state.owner===false&&!state.auto&&state.paired===undefined));
+    if(state?.owner===false&&state.auto===true&&state.paired===false)
+      return location.protocol==='https:'?'home':null;
+    return state&&!state.guest&&(state.owner===true||state.paired===true||
+      (state.owner===false&&!state.auto&&state.paired===undefined))?'personal':null;
   };
   const visible=()=>pane?.isConnected&&pane.closest('dialog')?.open;
   const call=data=>api('companion',data);
@@ -18,11 +20,11 @@ export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,s
   function stop(leave=true){
     ++generation;
     clearTimeout(timer);
-    const session=current?.session;
+    const session=current?.group===group()?current?.session:null;
     current=null;
     audio?.close().catch(()=>{});
     audio=null;
-    if(session&&leave&&authenticated())void call({op:'leave',session}).catch(()=>{});
+    if(session&&leave)void call({op:'leave',session}).catch(()=>{});
   }
   function update(){
     if(!visible()||!current)return;
@@ -57,7 +59,7 @@ export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,s
   }
   async function receive(cmd){
     if(cmd.action==='chime')return chime();
-    if(cmd.action==='speak')return (await speak(cmd.text))!==false;
+    if(cmd.action==='speak')return current?.group==='personal'&&(await speak(cmd.text))!==false;
     if(!['character','dashboard'].includes(cmd.action))return false;
     // Avoid dismissing an unsaved form or interrupting another confirmation.
     if(document.querySelector('dialog[open]')&&!visible())return false;
@@ -70,12 +72,13 @@ export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,s
     clearTimeout(timer);
     const tab=current;
     if(!tab||document.hidden||tab.polling)return;
-    if(!authenticated())return stop(false);
+    if(tab.group!==group()){stop(false);if(visible())open();return}
     tab.polling=true;
     try{
       const start=performance.now();
       const next=await call({op:'poll',session:tab.session});
       if(current!==tab||document.hidden)return;
+      if(tab.group!==group()){stop(false);if(visible())open();return}
       if(!next.joined){
         stop(false);
         if(visible())open();
@@ -89,7 +92,7 @@ export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,s
       if(cmd){
         if(tab.ack?.id!==cmd.id){
           let ok=false;
-          if(authenticated()&&performance.now()-start<cmd.remainingMs){
+          if(tab.group===group()&&performance.now()-start<cmd.remainingMs){
             try{ok=await receive(cmd)}catch{/* Device policy or audio unavailable. */}
           }
           if(current!==tab||document.hidden)return;
@@ -109,26 +112,31 @@ export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,s
     }
   }
   document.addEventListener('visibilitychange',()=>{
+    if(!current&&!document.hidden&&visible()&&field('form'))return open();
     if(!current)return;
     if(document.hidden){
+      if(current.group==='home')return stop();
       clearTimeout(timer);
       void call({op:'pause',session:current.session}).catch(()=>{});
     }else void poll();
   });
   window.addEventListener('pagehide',()=>stop());
   function open(){
-    if(!authenticated()){
-      stop(false);
-      notify('PC에서 발급한 코드로 기기를 먼저 인증하세요.');
+    const mode=group(),home=mode==='home';
+    if(current&&current.group!==mode)stop(false);
+    if(!mode){
+      if(visible())close();
+      notify('집 Wi-Fi의 HTTPS 주소에서 화면 연결을 열어 주세요.');
       return;
     }
     const tab=current;
     const setup='<form class="stack" data-join><label>이 화면 이름<input required maxlength="24" name="name" value="'+safe(suggest())+'"></label>'+
-      '<p>참여하면 인증한 다른 기기가 이 앱의 화면을 전환하거나 알림음과 음성을 요청할 수 있어요. 같은 기기에서는 마지막으로 참여한 탭만 연결돼요.</p>'+
+      (home?'<p>같은 집 Wi-Fi에서 참여한 다른 화면에 이 이름이 표시돼요. 참여자끼리 이 앱의 화면을 전환하거나 알림음을 보낼 수 있어요. 앱을 떠나면 참여가 끝나요.</p>':
+        '<p>참여하면 개인 연결 그룹 안에서 화면 전환과 알림음, 글 읽기를 요청할 수 있어요. 같은 기기에서는 마지막으로 참여한 탭만 연결돼요.</p>')+
       '<button class="primary" type="submit">'+svg('Wifi')+'이 화면 참여</button></form>';
     const controls=tab?'<div class="record"><strong>'+safe(tab.name)+' · 참여 중</strong><span role="status" data-notice></span><p data-received hidden></p></div>'+
       '<form class="stack" data-form><label>받을 기기<select data-target required></select></label>'+
-      '<label>앱에서 할 일<select data-action>'+Object.entries(titles).map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join('')+'</select></label>'+
+      '<label>앱에서 할 일<select data-action>'+Object.entries(titles).filter(([id])=>!home||id!=='speak').map(([id,name])=>'<option value="'+id+'">'+name+'</option>').join('')+'</select></label>'+
       '<label hidden data-text>읽어 줄 글<textarea maxlength="120" rows="3" placeholder="최대 120자"></textarea></label>'+
       '<button data-send type="submit" class="primary" disabled>'+svg('Send')+'동작 보내기</button></form>'+
       '<button class="soft" type="button" data-leave>이 화면 참여 해제</button>':'';
@@ -139,7 +147,8 @@ export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,s
       const join=field('join'),submit=join.querySelector('button');
       join.onsubmit=async e=>{
         e.preventDefault();
-        if(submit.disabled||!authenticated())return;
+        if(submit.disabled||mode!==group()||document.hidden||!visible()||!join.isConnected||
+          home&&(!e.isTrusted||e.submitter!==submit))return;
         const attempt=++generation;
         submit.disabled=true;
         try{
@@ -148,12 +157,12 @@ export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,s
             if(Audio){audio??=new Audio();void audio.resume().catch(()=>{})}
           }catch{/* Screen controls work independently of audio support. */}
           const result=await call({op:'join',name:join.elements.name.value.trim()});
-          if(generation!==attempt||!join.isConnected||!visible()||document.hidden||!authenticated()){
-            if(result.session)void call({op:'leave',session:result.session}).catch(()=>{});
+          if(generation!==attempt||!join.isConnected||!visible()||document.hidden||mode!==group()){
+            if(result.session&&mode===group())void call({op:'leave',session:result.session}).catch(()=>{});
             if(generation===attempt)stop(false);
             return;
           }
-          current={...result,online:true};
+          current={...result,group:mode,online:true};
           open();
           void poll();
         }catch(err){
@@ -170,7 +179,7 @@ export function createCompanionPanel({api,modal,safe,notify,close,svg,getState,s
     };
     form.onsubmit=async e=>{
       e.preventDefault();
-      if(tab!==current||field('send').disabled||!authenticated())return;
+      if(tab!==current||field('send').disabled||mode!==group()||document.hidden)return;
       tab.sending=true;
       update();
       try{
