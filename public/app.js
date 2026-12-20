@@ -1,4 +1,8 @@
+import {computerPanel} from './computers.js';
+import {createConcierge} from './concierge.js';
+import {deviceCalendar,calendarIntent} from './calendar-core.js';
 import {createVoiceControls} from './voice-controls.js';
+import {createSight,sightIntent} from './sight.js';
 import {stripWakeWord,wakeAnswer} from './wake-word.mjs';
 import {createRoutinesPanel} from './routines.js';
 import {createCalendarPanel} from './calendar.js';
@@ -94,6 +98,7 @@ const talk=createConversation({
   },
   onText(text){
     const command=stripWakeWord(text);
+    if(localAction(text)||cameraAction(text))return;
     if(!command){
       const {reply,motion}=wakeAnswer(text);
       return respond(text,reply,{motion});
@@ -168,16 +173,44 @@ function modal(title,html) {
   sheet.scrollTop=0;
 }
 const voiceControls=createVoiceControls({api,modal,safe,notify,button,avatar,pref,save,state:()=>state});
+const sight=createSight({modal,button,notify,avatar,setup:()=>voiceControls.setup(),
+  stopReading:()=>avatar.stop(),ask:text=>submit({text},false,undefined,true),
+  listen:()=>{focusCaptain();$('#character').click()},
+  observe(){
+    if(busy||pair.open||document.hidden||$('#stage').dataset.mood==='speaking'||
+      (talk.active?!talk.pauseForReply():$('#mic').classList.contains('listening')))return false;
+    void submit({text:'지금 카메라에 보이는 장면을 짧게 한 문장으로 설명해 줘.'},false,voiceTurn,true);
+    return true;
+  }});
+function cameraAction(text,typed=false){
+  const intent=sightIntent(text);
+  if(!intent)return false;
+  if(intent==='see'&&sight.active){
+    if(busy){notify('앞선 요청을 마친 뒤 다시 물어봐 주세요.');talk.resume();return true}
+    void submit({text},typed,typed?undefined:voiceTurn,true);
+  }else{
+    if(typed)draft('');
+    sight.control(intent,text).catch(error=>notify(error.message)).finally(()=>{
+      if(!sheet.open&&!document.hidden)talk.resume();
+    });
+  }
+  return true;
+}
 function pairScreen(){
+  sight.stop();
   companion.stop(false);clearCalendarAlert();
   talk.stop();avatar.stop();
   if(sheet.open)close();
   if(!pair.open)pair.showModal();
 }
 pair.addEventListener('cancel',e=>e.preventDefault());
-async function api(endpoint,data={}) {
+async function api(endpoint,data={},signal) {
+  if(endpoint==='calendar'&&state?.paired===false)return deviceCalendar(data);
   const abort=new AbortController();
-  const timeout=setTimeout(()=>abort.abort(),['routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?98000:24000);
+  const cancel=()=>abort.abort();
+  if(signal?.aborted)cancel();
+  else signal?.addEventListener('abort',cancel,{once:true});
+  const timeout=setTimeout(()=>abort.abort(),['command','vision','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?98000:24000);
   try{
     const res=await fetch('/api/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Captain-Agent':'1'},body:JSON.stringify(data),signal:abort.signal});
     if(res.status===401 && !(endpoint==='pair'&&state?.paired===false))pairScreen();
@@ -185,10 +218,11 @@ async function api(endpoint,data={}) {
     if(!res.ok)throw new Error(body.error);
     return body;
   } catch(e){
+    if(signal?.aborted)throw new DOMException('카메라를 껐어요.','AbortError');
     if(e.name==='AbortError')throw new Error('응답이 늦어지고 있어요. 다시 실행하기 전에 기기 상태를 확인해 주세요.');
     if(e instanceof TypeError)throw new Error('PC의 Captain Agent 서버와 Wi-Fi 연결을 확인해 주세요.');
     throw e;
-  } finally {clearTimeout(timeout)}
+  } finally {clearTimeout(timeout);signal?.removeEventListener('abort',cancel)}
 }
 function render(){
   $('#connection span').textContent=state.owner?(state.wifi.url?'집 Wi-Fi':'기기 연결'):'PC 연결됨';
@@ -203,8 +237,8 @@ function render(){
   $('#count').textContent=state.devices.length;
   $('#deviceList').innerHTML=cards.map(item=>{
     const {id,kind,name,online,on,brightness,index}=item;
-    const status=!id?'연결하기':!online?'연결 끊김':kind==='pc'?'연결됨':on?('켜짐'+(brightness?' · '+brightness+'%':'')):'꺼짐';
-    const icon=kind==='pc'?glyph('Monitor'):kind==='light'?glyph('Lightbulb','lemon'):glyph('Plug','violet');
+    const status=!id?'연결하기':!online?'연결 끊김':['pc','computer'].includes(kind)?'연결됨':on?('켜짐'+(brightness?' · '+brightness+'%':'')):'꺼짐';
+    const icon=kind==='computer'?glyph('Laptop','violet'):kind==='pc'?glyph('Monitor'):kind==='light'?glyph('Lightbulb','lemon'):glyph('Plug','violet');
     return `<button data-do="${id?'device:'+index:'add:'+kind}" class="device">${icon}<div><strong>${safe(name||titles[kind])}</strong><small class="${online?'live':''}">${status}</small></div>${svg(id?'ChevronRight':'Plus')}</button>`;
   }).join('');
 }
@@ -213,8 +247,8 @@ async function refresh(quiet=false) {
   try {
     const fresh=await api('state');
     if(token!==refreshId)return;
+    if(fresh.paired!==state?.paired)clearCalendarAlert();
     if(fresh.paired===false){
-      clearCalendarAlert();
       if(state&&state.paired!==false){
         companion.stop(false);
         if(sheet.open)close();
@@ -259,8 +293,9 @@ input.addEventListener('input',()=>{input.style.height='24px';input.style.height
 input.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$('#command').requestSubmit()}
 });
-$('#command').onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text){input.focus();return} submit({text},true)};
-async function submit(request,clear=false,spokenTurn){
+$('#command').onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text){input.focus();return} if(localAction(text)){draft('');return}if(!cameraAction(text,true))submit({text},true)};
+let conversation;
+async function submit(request,clear=false,spokenTurn,visual=false){
   if(busy)return;
   if(spokenTurn===undefined&&talk.active)talk.stop();
   const turn=spokenTurn??voiceTurn;
@@ -269,7 +304,13 @@ async function submit(request,clear=false,spokenTurn){
   if(sheet.open)close();
   busy=true;$('#send').disabled=true;
   try{
-    const result=await api('command',request);
+    const payload=request.route?request:{...request,conversation:conversation??=receipt()};
+    let result;
+    if(visual){
+      const {image,signal}=await sight.frame();
+      result=await api('vision',{...payload,frame:image},signal);
+      if(signal.aborted)throw new DOMException('카메라를 껐어요.','AbortError');
+    }else result=await api('command',payload);
     if(interrupted()){
       if(clear&&input.value.trim()===request.text)draft('');
       // Never open a confirmation or speak over the new utterance.
@@ -287,7 +328,7 @@ async function submit(request,clear=false,spokenTurn){
     }
     if(result.type==='delegate'){
       avatar.set('idle');
-      if(voice&&solo())avatar.speak('어느 비서에게 보낼지 골라 주세요.');
+      if(result.target==='choice')return respond(request.text,'노트북에서 대화 연결을 확인해 주세요.',{error:true});
       delegate(result.text,result.target);
     } else {
       if(clear&&input.value.trim()===request.text)draft('');
@@ -295,7 +336,9 @@ async function submit(request,clear=false,spokenTurn){
       if(result.type==='action')refresh(true);
     }
   }catch(e){
-    if(interrupted())log(request.text,e.message);
+    if(visual&&e.name==='AbortError'){
+      if(!interrupted()){avatar.stop();talk.resume()}
+    }else if(interrupted())log(request.text,e.message);
     else respond(request.text,e.message,{error:true});
   }finally{
     busy=false;$('#send').disabled=false;
@@ -330,7 +373,18 @@ const companion=createCompanionPanel({...panelContext,showCharacter:focusCaptain
   showDashboard:()=>{reveal();view(false)},speak:text=>avatar.speak(text)});
 const agenda=createCalendarPanel(panelContext);
 const requirePair=fn=>task=>state?.paired===false?wifiDetails():fn(task);
-actions.calendar=requirePair(agenda);
+actions.calendar=agenda;
+const computers=computerPanel({modal,safe,button,api,getState:()=>state,refresh,notify,submit});
+actions.computers=computers.list;
+const concierge=createConcierge({modal,safe,notify,submit,calendar:task=>actions.calendar(task)});
+function localAction(text){
+  if(concierge(text))return true;
+  if(state?.paired===false){
+    const task=calendarIntent(text);
+    if(task){agenda(task.task).catch(e=>notify(e.message));return true}
+  }
+  return false;
+}
 actions.companion=requirePair(()=>companion.open());
 actions.routines=requirePair(createRoutinesPanel(panelContext));
 let dueRequest=false,calendarEpoch=0;
@@ -342,12 +396,12 @@ function clearCalendarAlert(){
   dueButton.onclick=null;
 }
 async function checkCalendar(){
-  if(dueRequest||!state||state.paired===false||pair.open||document.hidden)return;
+  if(dueRequest||!state||pair.open||document.hidden)return;
   const epoch=calendarEpoch;
   dueRequest=true;
   try{
     const {due}=await api('calendar',{op:'due'});
-    if(epoch!==calendarEpoch||!state||state.paired===false||pair.open||document.hidden)return;
+    if(epoch!==calendarEpoch||!state||pair.open||document.hidden)return;
     const next=due?.[0];
     dueButton.hidden=!next;
     if(!next)return clearCalendarAlert();
@@ -405,6 +459,7 @@ document.addEventListener('touchend',e=>{
 
 function showDevice(item) {
   const {id,kind,name,online,on,brightness,canDim,actions}=item;
+  if(kind==='computer')return computers.show(item);
   if(kind==='pc'){
     modal(name,`<p>Windows PC · ${online?'연결됨':'오프라인'}</p><div class="rowlist">${actions.map(key=>button('pc:'+key,pcActions[key][0],pcActions[key][1])).join('')}</div>`);
     return;
@@ -467,13 +522,15 @@ function previewPose(mood){
 function settings(){
   const owner=state.admin;
   modal('설정',`
+    ${row('computers','내 컴퓨터 · Mac과 Windows','Laptop')}${row('concierge','대리 전화 · 예약','MessageCircle')}
     ${row('calendar','일정 관리','CalendarDays')}${row('routines','반복 작업','RefreshCw')}${row('companion','폰 · iPad 화면 연결','MonitorSmartphone')}
     ${row('connect',state.owner?'휴대폰 · iPad 연결':'PC 연결 정보','Wifi')}
     ${row('studio','개발실','SquareTerminal')}${row('debate','AI 토론방','MessageCircle')}
     ${row('full','전체 화면','Maximize')}${row('power','컴퓨터 전원','Power')}${row('toggleVoice',voice?'음성 응답 끄기':'음성 응답 켜기',voice?'Volume2':'VolumeX')}
     ${row('voiceChoice','팡팡이 목소리','AudioLines')}${row('mobileVoice','폰 · iPad 마이크','Mic')}
+    ${row('eyes','팡팡이의 눈 · 카메라','Camera')}
     ${row('language',locale==='ko-KR'?'음성 인식 · 한국어 → English':'Voice input · English → 한국어','Mic')}
-    <p>음성 인식은 브라우저에 따라 음성이 제조사 서버로 전송될 수 있어요. 응답은 기기에 설치된 음성으로 읽어요. 명령과 응답은 이 브라우저에 최근 40개까지 저장해요.</p>
+    <p>일반 질문은 노트북에 로그인한 Codex가 답해요. 이 화면의 최근 세 차례 대화는 노트북 메모리에 최대 10분 동안 유지해요. 음성 인식 과정에서 브라우저 제조사가 음성을 처리할 수 있어요. 응답은 기기에 설치된 목소리로 읽고 이 브라우저에 기록을 40개까지 저장해요.</p>
     ${row('background','배경 그라데이션','WandSparkles')}
     <strong>내 캐릭터</strong>
     ${row('portraitVersion',pref('classic',false)?'고화질 캐릭터로 바꾸기':'기존 Dot 원본으로 바꾸기','Sparkles')}
@@ -498,25 +555,21 @@ function settings(){
 }
 function wifiDetails(link) {
   if(!state.owner){
-    const guest=state.paired===false;
-    modal(guest?'내 기기로 인증':'PC 연결 정보',guest?
-      `<p>실행은 노트북에서 맡아요. iPad에서는 Safari 공유 → 홈 화면에 추가 → 웹 앱으로 열기를 켜고, 새 아이콘에서 이 코드를 입력하세요. 개발·계정 작업은 개인 인증이 필요해요.</p>
-      <form id="verifyForm" class="stack"><label>PC의 Wi-Fi 메뉴에서 받은 개인 코드<input name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="8" required pattern="[0-9]{8}" placeholder="8자리 코드"></label>
-      <button class="primary">이 기기 인증</button></form>`:
-      '<p>집 Wi-Fi에서 이 PC와 연결했어요. 파일 정리와 Codex 등 개인 작업도 사용할 수 있어요.</p>');
-    if(guest)$('#verifyForm').onsubmit=async e=>{
-      e.preventDefault();
-      try{await api('pair',Object.fromEntries(new FormData(e.target)));close();await refresh();notify('내 기기로 인증했어요.')}
-      catch(err){notify(err.message)}
-    };
-    return;
+    if(state.paired!==false)return modal('PC 연결 정보','<p>집 Wi-Fi에서 노트북과 연결했어요. 개인 작업도 사용할 수 있어요.</p>');
+    return modal('집 Wi-Fi에 연결됨',`
+      <p>지금 바로 대화하거나 컴퓨터를 제어할 수 있어요. 이 기기에서 만든 일정은 이 브라우저에 저장돼요.</p>
+      ${row('computers','내 컴퓨터','Laptop')}${row('concierge','대리 전화 · 예약','MessageCircle')}
+      ${row('calendar','이 기기의 일정','CalendarDays')}${row('monitor','서버 감시 · 알림','Bell')}
+      ${row('checkServer','서버 점검','Cloud')}${row('checkDb','데이터베이스 상태','ListChecks')}
+      ${row('checkApp','앱 테스트','CheckCheck')}${row('delegate','노트북에 작업 맡기기','SquareTerminal')}
+      <p>계정과 원본 파일은 노트북에서 관리해요. 외부 발신과 자유 형식 작업은 노트북에 해당 요청만 표시해 승인받아요.</p>`);
   }
   const info=state.wifi;
   modal('휴대폰 · iPad 연결',`
-     ${link?`<img class="qr" alt="이 앱 주소" src="${link.qr}">${link.code?`<div class="code">${safe(link.code)}</div><p>개인 작업을 쓸 기기에서 Wi-Fi 버튼을 눌러 5분 안에 입력하세요. 한 번만 쓸 수 있어요.</p>`:'<p>같은 Wi-Fi에서 QR 코드를 스캔하세요. Safari 공유 메뉴에서 홈 화면에 추가하면 앱처럼 열려요.</p>'}`:''}
+     ${link?`<img class="qr" alt="이 앱 주소" src="${link.qr}">${link.code?`<div class="code">${safe(link.code)}</div><p>개인 작업을 쓸 기기에서 주소 끝에 #pair를 붙여 열고 5분 안에 입력하세요. 한 번만 쓸 수 있어요.</p>`:'<p>같은 Wi-Fi에서 QR 코드를 스캔하세요. Safari 공유 메뉴에서 홈 화면에 추가하면 앱처럼 열려요.</p>'}`:''}
      ${info.url?`<strong>${safe(info.url)}</strong><p>개인 인증 ${info.count}대 · 기기별 30일</p>
      <p>아이패드에서 홈 화면 아이콘으로 연 뒤 배경을 탭하고 PC 연결됨을 누르세요. 노트북을 켜 두면 앱을 닫아도 작업이 계속돼요.</p>`:''}
-     <p>자동 연결을 켜면 같은 집 네트워크의 방문객도 PC 종료, 잠금, 앱 실행, 등록한 조명과 플러그 제어가 가능해요. 파일과 계정 작업은 개인 인증이 필요해요.</p>
+     <p>자동 연결 시 같은 집 Wi-Fi의 방문객도 노트북의 Codex 사용량으로 대화하고 유튜브, PC 전원, 잠금, 앱, 조명과 플러그를 제어할 수 있어요. 개인 코드가 없는 기기의 Dot 전송과 자유 형식 컴퓨터 작업은 노트북에서 한 건씩 승인해요.</p>
      ${info.url?.startsWith('https:')?'':'<p>기본 HTTP 연결은 암호화되지 않아요. 신뢰하는 집 Wi-Fi에서만 사용하세요.</p>'}
      ${info.trusted&&!info.url?.startsWith('https:')?row('mobileVoice','폰 · iPad 마이크','Mic'):''}
      ${button('issue',info.trusted?'개인 코드 받기':'현재 집 Wi-Fi 등록하기','QrCode','primary')}
@@ -549,11 +602,12 @@ function delegate(text='',target='choice'){
   const computer=target==='computer'||target==='choice';
   const codex=target==='codex';
   modal(codex?'Codex에게 부탁하기':target==='dot'?'내 Dot에게 부탁하기':'컴퓨터 유즈',
-    `<p>PC에서 할 일을 적어 주세요. 연결한 비서가 답장 파일을 남기면 팡팡이가 읽어 드려요.</p>
+    `<p>평소에는 팡팡이에게 바로 말하세요. “닷에게” 또는 “컴퓨터 유즈로”로 시작하면 노트북에 작업을 요청해요.</p>
     ${computer?`<label><input type="checkbox" id="useComputer" checked> Codex에 화면 조작 요청</label><p>연결된 대화에 지시를 보냅니다. PC에서 Computer Use 도구와 권한이 필요하며, 결과는 답장으로 확인하세요.</p>`:''}
     <textarea id="task" maxlength="1400" aria-label="작업 내용" placeholder="예시) 내 PC에서 이번 주에 수정한 문서 목록을 정리해 줘">${safe(text)}</textarea>
-    ${!codex?button('draftDot','Dot에 전달할 내용 보기','MessageCircle','primary'):''}
-    ${target!=='dot'?(state.codex?button('queue','연결한 Codex 대화에 보내기','SquareTerminal',codex?'primary':'soft'):state.paired===false?row('connect','인증하고 Codex 사용하기','Wifi'):row('settings','PC에서 Codex 연결하기','Settings')):''}
+    ${target!=='dot'?button('queue','노트북에 작업 요청','SquareTerminal','primary'):''}
+    ${!codex?button('sendDot','내 Dot에 보내기','MessageCircle',target==='dot'?'primary':'soft')+button('draftDot','Dot에 전달할 내용 보기','Copy','soft'):''}
+    ${state.paired===false?'<p>기기 코드는 필요 없어요. Dot 전송과 자유 형식 작업은 노트북에 뜨는 요청을 확인해 주세요.</p>':''}
     <p>Dot의 컴퓨터 접근은 ChatGPT 데스크톱의 Dot 프로필에서 허용해 주세요. Codex를 선택하면 PC 설정에 지정한 기존 대화로 명령이 전달됩니다.</p>
     <a href="https://help.openai.com/en/articles/20001530-getting-started-with-your-dot" target="_blank" rel="noreferrer">Dot 연결 방법 보기 ↗</a>`);
   if(!text)$('#task').focus();
@@ -568,7 +622,7 @@ async function makeDraft(text){
     ${button('copyDot','명령 복사','Copy','primary')}
     <a href="${safe(dotsUrl())}" target="_blank" rel="noreferrer" class="btn soft">${svg('ExternalLink')}Dot 열기</a>
     ${mailto?`<a id="emailDraft" href="${safe(mailto)}" class="btn soft">${svg('Mail')}Dot 메일 초안 열기</a>`:state.owner?row('settings','Dot 이메일 설정','Mail'):''}
-    <p id="handoffStatus">아직 전송되지 않았어요. ${id?'답장 요청에는 이 프로젝트의 PC 폴더 경로가 들어갑니다.':'개인 인증 후 답장 기능을 쓸 수 있어요.'}</p>`);
+    <p id="handoffStatus">아직 전송되지 않았어요. ${id?'답장 요청에는 이 프로젝트의 PC 폴더 경로가 들어갑니다.':'요청한 기기로만 답장을 받아요.'}</p>`);
   $('[data-do=copyDot]').onclick=async()=>{
     if(!await copyText($('#prepared')))return notify('선택된 내용을 길게 눌러 복사해 주세요.');
     $('#handoffStatus').textContent='복사했어요. Dot에 붙여넣고 전송하세요.';
@@ -581,18 +635,20 @@ async function makeDraft(text){
 }
 let polling=false;
 async function checkReplies(){
-  if(!state||talk.active||state.paired===false||pair.open||document.hidden||polling)return;
-  const pending=history.filter(h=>h.receipt);
+  if(!state||pair.open||document.hidden||polling)return;
+  const guest=state.paired===false;
+  const pending=history.filter(h=>h.receipt&&(!guest||Date.now()-h.at<600000));
   if(!pending.length)return;
   polling=true;
   try{
-    const {replies}=await api('replies',{ids:pending.map(h=>h.receipt)});
+    const {replies}=await api(guest?'task-replies':'replies',{ids:pending.map(h=>h.receipt)});
+    if(document.hidden||pair.open||guest!==(state.paired===false))return;
     for(const h of pending.reverse()){
       const reply=replies[h.receipt];
       if(!reply||!history.includes(h))continue;
       history=history.filter(item=>item!==h);
-      if(busy||talk.active||sheet.open||$('#mic').classList.contains('listening')){
-        log(h.text,reply);notify('새 답장이 도착했어요. 작업 기록에서 확인하세요.');
+      if(busy||sheet.open||(talk.active?!talk.pauseForReply():$('#mic').classList.contains('listening'))){
+        log(h.text,reply);(solo()?caption:notify)(solo()?reply:'새 답장이 도착했어요. 작업 기록에서 확인하세요.');
       }else respond(h.text,reply);
     }
   }catch{/* Resume on the next foreground poll. */}finally{polling=false}
@@ -605,12 +661,18 @@ function historyPage(){
 }
 function help(){
   modal('이렇게 말해 보세요',`<p>마이크를 눌러 한국어로 말하고, 전송 전에 내용을 확인해 주세요. 앱 마이크가 지원되지 않으면 키보드의 받아쓰기를 사용하세요.</p>
-    <div class="rowlist">${['팡팡아, 내 컴퓨터 상태 알려 줘','바탕화면 사진 정리해 줘','컴 용량 관리해 줘','깃허브 변경 사항 보여 줘','AWS 연결 확인해 줘','컴퓨터 꺼 줘','유튜브에서 재즈 검색해 줘','유튜브 일시정지','유튜브 10초 앞으로','메모장 열어 줘','소리 좀 줄여 줘','거실 불 켜 줘','거실 조명 밝기 오십 퍼센트로 해 줘','책상 플러그 꺼 줘','닷에게 이번 주 일정 정리해 줘'].map(t=>button('example',t,'MessageCircle')).join('')}</div>
+    <div class="rowlist">${['팡팡아, 내 컴퓨터 상태 알려 줘','내 컴퓨터 목록','맥북 소리 줄여 줘','전화로 예약해 줘','앱 테스트 돌려 줘','서버 상태 알려 줘','디비 상태 확인해 줘','바탕화면 사진 정리해 줘','컴 용량 관리해 줘','깃허브 변경 사항 보여 줘','AWS 연결 확인해 줘','컴퓨터 꺼 줘','유튜브에서 재즈 검색해 줘','유튜브 일시정지','유튜브 10초 앞으로','메모장 열어 줘','소리 좀 줄여 줘','거실 불 켜 줘','거실 조명 밝기 오십 퍼센트로 해 줘','책상 플러그 꺼 줘','닷에게 이번 주 일정 정리해 줘'].map(t=>button('example',t,'MessageCircle')).join('')}</div>
     <p>조명과 플러그는 등록된 이름으로 불러 주세요. 여러 기기가 있으면 방 이름까지 말해 주세요.</p>`);
 }
 async function act(el){
   const [action,arg]=el.dataset.do.split(':');
   if(action==='close')return close();
+  if(action==='eyes')return sight.open();
+  if(action==='computers')return computers.list();
+  if(action==='concierge')return concierge('전화 및 예약');
+  const checks={checkServer:'서버 상태 알려 줘',checkDb:'디비 상태 확인해 줘',checkApp:'앱 테스트 돌려 줘'};
+  if(Object.hasOwn(checks,action))return submit({text:checks[action]});
+  if(action==='stopEyes'){sight.stop();notify('카메라를 껐어요.');return}
   if(action==='reveal'){if(held){held=false;return}return reveal()}
   if(action==='hello'){
     if(sheet.open||pair.open||document.hidden)return;
@@ -647,7 +709,7 @@ async function act(el){
       if(action==='toggleVoice')settings();return;
     case 'status':return pcCommand('status');
     case 'pc':return pcCommand(arg);
-    case 'devices':return modal('내 기기',`<div class="rowlist">${state.devices.map((d,i)=>button('device:'+i,d.name+' · '+(d.online?'연결됨':'오프라인'),d.kind==='pc'?'Monitor':d.kind==='light'?'Lightbulb':'Plug')).join('')}</div>${button('add','기기 추가','Plus','primary')}`);
+    case 'devices':return modal('내 기기',`<div class="rowlist">${state.devices.map((d,i)=>button('device:'+i,d.name+' · '+(d.online?'연결됨':'오프라인'),d.kind==='computer'?'Laptop':d.kind==='pc'?'Monitor':d.kind==='light'?'Lightbulb':'Plug')).join('')}</div>${button('add','기기 추가','Plus','primary')}`);
     case 'device':return showDevice(state.devices[+arg]);
     case 'help':return help();
     case 'example':close();draft(el.textContent);input.focus();return;
@@ -671,10 +733,11 @@ async function act(el){
     case 'dot':return delegate(input.value.trim(),'dot');
     case 'delegate':return delegate(input.value.trim());
     case 'draftDot':return makeDraft($('#task').value.trim());
-    case 'queue':{
+    case 'sendDot':case 'queue':{
       const text=$('#task').value.trim();
       if(!text)return notify('전달할 내용을 입력해 주세요.');
-      return submit({text,route:'codex',computerUse:!!document.querySelector('#useComputer')?.checked,receipt:receipt()},true);
+      const target=action==='sendDot'?'dot':$('#useComputer')?.checked?'computer':'codex';
+      return submit({text,route:'handoff',target},true);
     }
     case 'connect':if($('#connection').classList.contains('off'))return refresh();return state.owner&&state.wifi.auto?issue(el,{}):wifiDetails();
     case 'issue':return issue(el);
@@ -692,11 +755,14 @@ document.addEventListener('visibilitychange',()=>{
 });
 function openShortcut(){
   if(!state)return;
-  const shortcuts={'#calendar':'calendar','#routines':'routines','#devices':'companion','#agents':'team','#studio':'studio','#debate':'debate','#lab':'lab','#install':'install','#voice':'mobileVoice','#voices':'voiceChoice'};
+  if(location.hash==='#pair'&&state.paired===false){window.history.replaceState(null,'',location.pathname);return pairScreen()}
+  if(location.hash==='#call'){window.history.replaceState(null,'',location.pathname);return concierge('전화 및 예약')}
+  const shortcuts={'#computers':'computers','#calendar':'calendar','#routines':'routines','#devices':'companion','#agents':'team','#studio':'studio','#debate':'debate','#lab':'lab','#install':'install','#voice':'mobileVoice','#voices':'voiceChoice','#eyes':'eyes'};
   const name=shortcuts[location.hash];
   if(!name)return;
   window.history.replaceState(null,'',location.pathname);
   if(name==='mobileVoice')return voiceControls.setup();
+  if(name==='eyes')return sight.open();
   if(name==='voiceChoice')return voiceControls.picker();
   if(name==='install')return state.owner&&state.wifi?.auto?issue($('#connection'),{}):wifiDetails();
   return Promise.resolve(actions[name]()).catch(e=>notify(e.message));

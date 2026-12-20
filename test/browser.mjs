@@ -9,7 +9,11 @@ import {createRuntime} from '../server/runtime.mjs';
 import {handler} from '../server/http.mjs';
 
 const directory=await mkdtemp(join(tmpdir(),'pang-app-test-'));
-const env=createRuntime({directory,current:()=>null});
+const chats=[];
+const env=createRuntime({directory,current:()=>null,chat:async(text,{conversation,frame})=>{
+  chats.push({text,conversation,image:frame?.startsWith('data:image/jpeg;base64,')});
+  return frame?'파란색이 보여요.':'저랑 이야기해요.';
+}});
 const server=createServer(handler(env));
 let browser;
 try {
@@ -26,6 +30,17 @@ try {
   // Isolate the browser tests from the system microphone, speakers and external sites.
   await page.route('**/*',r=>r.request().url().startsWith(origin+'/')?r.continue():r.abort());
   await page.addInitScript(()=>{
+    Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async constraints=>{
+      if(constraints.audio!==false)throw new Error('Unexpected audio input');
+      const c=document.createElement('canvas');
+      c.width=320;c.height=240;
+      const paint=()=>{const ctx=c.getContext('2d');ctx.fillStyle='#1222ff';ctx.fillRect(0,0,320,240)};
+      paint();
+      const stream=c.captureStream(5);
+      window.fakeCamera=stream.getVideoTracks()[0];
+      const draw=setInterval(()=>stream.active?paint():clearInterval(draw),125);
+      return stream;
+    }}});
     window.SpeechRecognition=class Recognition {
       start(){window.mic=this}
       stop(){this.stopped=true} abort(){this.stopped=true}
@@ -65,6 +80,29 @@ try {
   await click('팡팡이와 음성 대화');
   assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
   const speak=async text=>page.evaluate(t=>{const r=[{transcript:t}];r.isFinal=true;window.mic.onresult({results:[r]})},text);
+  await speak('팡팡아, 이번 주말에 뭐 할까?');
+  await page.waitForFunction(()=>window.spoken==='저랑 이야기해요.');
+  assert.equal(await $('#sheet').isVisible(),false);
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  await speak('팡팡아, 카메라 켜 줘');
+  await click('전면 켜기');
+  await $('#eyeVideo').waitFor();
+  assert.equal(chats.length,1);
+  assert.equal(chats[0].image,undefined);
+  await click('닫기');
+  await $('#character').tap();
+  await speak('지금 뭐가 보여?');
+  await page.waitForFunction(()=>window.spoken==='파란색이 보여요.');
+  assert.equal(chats.length,2);
+  assert.equal(chats[1].image,true);
+  assert.match(chats[0].conversation,/^[a-f0-9]{32}$/);
+  assert.equal(chats[0].conversation,chats[1].conversation);
+  assert.ok(await page.evaluate(()=>!JSON.stringify(localStorage).includes('image/jpeg')));
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  await speak('카메라 꺼 줘');
+  await $('#eyeStatus').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.fakeCamera.readyState),'ended');
+  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
   await page.evaluate(()=>window.mic.onspeechstart());
   assert.equal(await $('#stage').getAttribute('data-gesture'),'hear');
   // Tapping mid-utterance must keep the current recognition session alive.
@@ -333,6 +371,39 @@ try {
   await $('#koChoice').waitFor();
   assert.equal(await $('#koChoice').inputValue(),'ko2');
   await click('닫기');
+  // An automatic home tablet needs no device code for the calendar, computer
+  // panel, or booking review. No call or real command may leave this fixture.
+  await page.route('**/api/state',r=>r.fulfill({json:{owner:false,paired:false,auto:true,devices:[
+    {kind:'pc',id:'pc',name:'PC',online:true,actions:['status']},
+    {kind:'computer',id:'home-demo',platform:'darwin',name:'맥북',online:true,actions:['status','xcode']},
+  ]}}));
+  const messages=[];
+  await page.route('**/api/command',r=>{messages.push(r.request().postDataJSON());return r.fulfill({json:{type:'queued',reply:'테스트 요청만 저장했어요.'}})});
+  await page.reload();
+  await $('.avatar canvas').waitFor();
+  await page.goto(origin+'/#computers');
+  await click('맥북 · 연결됨');
+  await page.getByText('Xcode 열기',{exact:true}).waitFor();
+  await click('닫기');
+  await page.goto(origin+'/#call');
+  await $('#venueName').fill('테스트 식당 본점');
+  await $('#callPurpose').selectOption('hours');
+  await $('#bookingReview').click();
+  await $('#delegateCall').waitFor();
+  assert.equal(messages.length,0);
+  assert.equal(await $('a[href^="tel:"]').count(),0);
+  await $('#delegateCall').click();
+  await page.waitForFunction(()=>document.querySelector('#answer').textContent.includes('테스트 요청만'));
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].target,'call');
+  await page.goto(origin+'/#calendar');
+  await page.getByText('이 브라우저에만 저장',{exact:false}).waitFor();
+  await click('닫기');
+  assert.equal(await $('#pair').isVisible(),false);
+  await page.goto(origin+'/#pair');
+  await $('#pair').waitFor();
+  await $('#reconnect').click();
+  await $('#pair').waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);
   console.log('10 viewports, active sprite, storage, Korean speech doubles, Windows status, history, Dot draft, configuration and removal passed.');
 }finally{

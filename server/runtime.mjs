@@ -1,9 +1,14 @@
 import {createCalendar} from './calendar.mjs';
 import {createCompanion} from './companion.mjs';
 import {createMobileVoice} from './mobile-voice.mjs';
+import {createDirectChat} from './direct-chat.mjs';
+import {createDesktopRelay} from './desktop-relay.mjs';
+import {createDesktopReview} from './desktop-review.mjs';
 import {createRoutines} from './routines.mjs';
-import {routineHandlers} from './routine-handlers.mjs';
-import { randomUUID } from 'node:crypto';
+import {routineHandlers,selfCheck} from './routine-handlers.mjs';
+import {createOpsStatus} from './ops-status.mjs';
+import { randomUUID,X509Certificate } from 'node:crypto';
+import {createComputers} from './home-computers.mjs';
 import { once } from 'node:events';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -62,6 +67,8 @@ async function listen({ network, port, tls, handle }) {
 export function createRuntime({
   directory = fileURLToPath(new URL('../.local/', import.meta.url)),
   cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
+  chat = createDirectChat({cli}),
+  review = createDesktopReview(), dispatch = queueCommand, readTaskReply,
 } = {}) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const organize = createOrganizer({dataDir:directory});
@@ -70,6 +77,7 @@ export function createRuntime({
   const preferencesFile = join(directory, 'preferences.json');
   const accessFile = join(directory, 'access.json');
   let prefs = validatePreferences({ ...defaults, ...readJSON(preferencesFile, {}) });
+  const desktop=createDesktopRelay({queue:task=>dispatch(cli,prefs.thread,task),read:readTaskReply});
   const push=createPush({dataDir:directory});
   const monitor=createMonitor({dataDir:directory,getProfile:()=>prefs.profile,readJSON,writeJSON,push,storage});
   const calendar=createCalendar({dataDir:directory,readJSON,writeJSON});
@@ -89,6 +97,7 @@ export function createRuntime({
   };
   const studio = createStudio({dataDir:directory,getRepo:()=>prefs.repo,cli,fetchImpl,readJSON,writeJSON,
     getProfile:()=>prefs.profile,canQueue:()=>!!prefs.thread,queue:request=>queueCommand(cli,prefs.thread,request)});
+  const ops=createOpsStatus({studio,monitor,selfCheck});
   let work = createWork({repo:prefs.repo??'',profile:prefs.profile??''});
   const saved = readJSON(accessFile, {});
   let trusted = typeof saved?.identity==='string' && /^[a-f0-9]{64}$/.test(saved.identity) ? saved.identity : null;
@@ -111,7 +120,14 @@ export function createRuntime({
     },
   });
 
+  const computers=createComputers({directory,readJSON,writeJSON,credentials(){
+    const url=mobileVoice.url();
+    if(!url||!active||url===active.url)throw new Error('노트북에서 모바일 음성용 HTTPS 연결을 켜 주세요.');
+    const ca=new X509Certificate(readFileSync(join(directory,'mobile-voice','Captain-Agent-Voice.cer'))).toString();
+    return {url,ca};
+  }});
   function close() {
+    computers.reset();
     epoch++;
     access.cancelCode();
     companion.reset();
@@ -127,6 +143,7 @@ export function createRuntime({
 
   function stopWifi() {
     close();
+    computers.revokeAll();
     trusted = null;
     auto = false;
     access.revoke();
@@ -162,7 +179,7 @@ export function createRuntime({
 
   // Also guard requests from the PC. Never send hub credentials to an address
   // on another network after roaming, even if it reuses the same private IPs.
-  function getService({ guest = false, caller = 'owner', authorized = () => true } = {}) {
+  function getService({ guest = false, caller = 'owner', authorized = () => true, signal } = {}) {
     const binding = active;
     const selected = prefs;
     const requireHome = async () => {
@@ -179,8 +196,27 @@ export function createRuntime({
           (host !== '127.0.0.1' && !isNeighbor(host, binding.network))) throw new Error(homeError);
       return fetchImpl(url, { ...options, signal: AbortSignal.any([options.signal, binding.cancel.signal]) });
     }, requireHome);
-    // A guest service has no queue capability, even if an intent parser changes.
-    return assistant({ prefs, guard, guest, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+    const local=caller==='owner'&&!guest;
+    const signals=[signal,!local&&binding?.cancel.signal].filter(Boolean);
+    const cancel=signals.length?AbortSignal.any(signals):undefined;
+    const allowed=async()=>!cancel?.aborted&&selected===prefs&&(local||!!(binding&&active===binding&&(!guest||auto)&&authorized()&&
+      await verifyHome(false,binding)&&active===binding&&authorized()&&(!guest||auto)));
+    const converse=(text,conversation,frame)=>chat(text,{caller,conversation,authorized:allowed,signal:cancel,frame});
+    async function relay(target,text){
+      if(!cli||!selected.thread)throw new Error('노트북 설정에서 작업용 Codex 대화를 연결해 주세요.');
+      if(!await allowed())throw new Error(homeError);
+      const needsReview=guest&&target!=='youtube';
+      if(needsReview){
+        if(text.length>320)throw new Error('노트북에서 확인할 요청은 320자 이내로 말해 주세요.');
+        if(!await review({target,text,caller,signal:cancel}))
+          throw new Error('노트북에서 승인되지 않아 요청을 보내지 않았어요.');
+        await requireHome();
+      }
+      return desktop.send({target,text,caller,authorized:allowed,dotUrl:selected.dotUrl,guest:guest&&!needsReview});
+    }
+    // Conversation never grants a guest access to the private Codex thread.
+    const hosts={list:computers.list,async run(id,action){await requireHome();return computers.run(id,action)}};
+    return assistant({ prefs, guard, guest, converse, relay, ops, hosts, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('개인 명령은 PC에서 받은 코드로 연결해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,
@@ -228,7 +264,7 @@ export function createRuntime({
         const url = `${tls ? 'https' : 'http'}://${network.address}:${port}/`;
         const binding = { network, identity, url, checked: Date.now(), cancel: new AbortController(), guard:powerGuard() };
         const handle = handler({
-          network, access, monitor, routines, calendar, companion, mobileVoice, getService, verifyHome: fresh => verifyHome(fresh, binding),
+          network, access, monitor, routines, calendar, companion, mobileVoice, computers, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
           automatic: () => auto && active === binding,
         });
         const server = await bind({ network, port, tls, handle });
@@ -256,6 +292,7 @@ export function createRuntime({
       const qr = await QRCode.toDataURL(url, { width: 288, margin: 4, errorCorrectionLevel: 'M' });
       if (start !== epoch || !active) throw new Error(homeError);
       if (Object.hasOwn(options, 'auto') && options.auto !== auto) {
+        if(!options.auto)push.revokeHome();
         save(sessions, options.auto);
         access.cancelCode();
         active.guard=powerGuard();
@@ -275,7 +312,12 @@ export function createRuntime({
   }
 
   return {
-    monitor, routines, calendar, companion, mobileVoice, maintain: () => storage.maintain(),
+    monitor, routines, calendar, companion, mobileVoice, computers:{
+      async manage(data){
+        if(data.op==='add'&&!await verifyHome())throw new Error(homeError);
+        return computers.manage(data,[prefs.pcName,...createDevices(prefs).catalog().map(d=>d.name)]);
+      }
+    }, maintain: () => storage.maintain(),
     access, verifyHome, getService, saveConfig, wifiStatus, stopWifi, resumeWifi, close,
     openWifi: options => activate(true, options),
   };

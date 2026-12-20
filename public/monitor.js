@@ -5,26 +5,43 @@ const label={count:'건',seconds:'초',USD:'달러'};
 function pushKey(value){
   return Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(value.length/4)*4,'=')),s=>s.charCodeAt(0));
 }
-export function createAlerts({api,getState,modal,notify,respond,pair,safe,svg,row,button,save,pref,canSpeak}){
-  const locked=()=>!getState()||getState().paired===false;
+export function createAlerts({api,getState,modal,notify,respond,safe,svg,row,save,pref,canSpeak}){
+  const guest=()=>getState()?.paired===false;
   const pushSupport=isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;
   const watch=$('#alertShortcut');
-  let polling=false;
+  let polling=false,seen='',noticed='';
+  function mark(latest){
+    if(latest&&seen!==latest){seen=latest;save('alertSeen',latest)}
+  }
+  function summary(data){
+    const subject=data.database?(data.server?'서버와 데이터베이스':'데이터베이스'):data.server?'서버':'서비스';
+    return subject+' 이상 징후가 '+data.unread+'건 있어요. '+(data.critical?'우선 ':'')+'노트북에서 확인해 주세요.';
+  }
   function badge(count){
     watch.dataset.count=count?'new':'';
     watch.innerHTML=svg('Bell')+(count?'알림 '+count:'감시');
   }
   async function check(){
-    if(locked()){badge(0);return}
+    if(!getState()){badge(0);return}
     if(document.hidden||polling)return;
+    const home=guest();
+    if(!home&&shown($('#monitorPanel')))return;
     polling=true;
     try{
-      const {latest,unread}=await api('monitor',{op:'summary'});
-      if(locked())return;
+      const data=await api('monitor',{op:'summary'});
+      if(!getState()||home!==guest()||document.hidden)return;
+      const {latest,unread}=data;
       badge(unread);
-      if(!unread||!latest||latest===pref('alertSeen','')||!canSpeak()||document.hidden)return;
-      save('alertSeen',latest);
-      respond('서비스 감시','새로 확인할 이상 징후가 '+unread+'건 있어요. 감시 화면에서 확인해 주세요.',{read:true});
+      if(home&&shown($('#homeSummary')))return updateHome(data);
+      if(!unread||!latest||latest===seen||latest===pref('alertSeen',''))return;
+      const message=home?summary(data):'새로 확인할 이상 징후가 '+unread+'건 있어요. 감시 화면에서 확인해 주세요.';
+      if(!canSpeak()||window.speechSynthesis?.speaking||window.speechSynthesis?.pending||
+          ['listening','speaking','thinking'].includes($('#stage')?.dataset.mood)){
+        if(noticed!==latest&&!$('#sheet')?.open&&!$('#pair')?.open){noticed=latest;notify(message)}
+        return;
+      }
+      mark(latest);
+      respond('서비스 감시',message,{read:true});
     }catch{/* The next foreground check will retry. */}finally{polling=false}
   }
   setInterval(check,15000);
@@ -37,8 +54,17 @@ export function createAlerts({api,getState,modal,notify,respond,pair,safe,svg,ro
     return check();
   }
   window.addEventListener('hashchange',()=>{if(location.hash==='#alerts')load()});
+  const supportsPush=data=>pushSupport&&data.publicKey&&(!guest()||location.protocol==='https:');
+  function pushControls(data){
+    const supported=supportsPush(data);
+    const subscribed=supported&&Notification.permission==='granted'&&Date.now()-pref('monitorPush',0)<30*86400000;
+    return `<strong>이 기기의 알림</strong>
+      <p>앱을 열어 두면 15초마다 새 경보를 확인해요. ${supported?'푸시를 켜면 잠금 화면에 이상 징후가 있다는 알림만 보내요. 등록 기간은 최대 30일이에요.':'iPad 푸시는 HTTPS로 접속해 홈 화면에 추가한 웹 앱에서 켜 주세요.'}</p>
+      ${supported?`<button class="soft" data-on="${subscribed?'yes':'no'}" id="pushSwitch">${svg('Bell')}푸시 알림 ${subscribed?'끄기':'켜기'}</button>`:''}`;
+  }
   async function togglePush(data,el){
-    if(!pushSupport)return;
+    if(!supportsPush(data))return;
+    const home=guest();
     const enabled=el.dataset.on!=='yes';
     if(enabled&&Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted')
       throw new Error('기기에서 알림을 허용해야 해요.');
@@ -46,30 +72,55 @@ export function createAlerts({api,getState,modal,notify,respond,pair,safe,svg,ro
     const reg=await navigator.serviceWorker.ready;
     let sub=await reg.pushManager.getSubscription();
     if(enabled){
+      const created=!sub;
       sub??=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushKey(data.publicKey)});
-      await api('monitor',{op:'subscribe',subscription:sub.toJSON()});
+      try{await api('monitor',{op:'subscribe',subscription:sub.toJSON()})}
+      catch(error){
+        if(created)await sub.unsubscribe().catch(()=>{});
+        throw error;
+      }
     }else if(sub){
-      await api('monitor',{op:'unsubscribe',endpoint:sub.endpoint});
-      await sub.unsubscribe();
+      try{await api('monitor',home?{op:'unsubscribe',subscription:sub.toJSON()}:{op:'unsubscribe',endpoint:sub.endpoint})}
+      finally{await sub.unsubscribe();save('monitorPush',0)}
     }
     save('monitorPush',enabled?Date.now():0);
     if(shown(el))await monitor();
   }
   async function monitor(){
-    if(locked())return pair();
+    if(!getState())return notify('노트북에 연결 중이에요.');
+    const home=guest();
     modal('서비스 감시','<p id="watchLoad">노트북에서 최근 점검 결과를 읽고 있어요…</p>');
     const node=$('#watchLoad');
-    const data=await api('monitor',{op:'status'});
-    if(shown(node))render(data);
+    const data=await api('monitor',{op:home?'summary':'status'});
+    if(shown(node)&&home===guest())home?renderHome(data):render(data);
+  }
+  function updateHome(data){
+    badge(data.unread);
+    mark(data.latest);
+    $('#homeSummary').textContent=!data.enabled?'감시 꺼짐':data.unread?summary(data):
+      data.covered?'확인할 새 경보가 없어요.':'서버와 DB의 점검 결과를 모두 확인할 수 없어요.';
+  }
+  function renderHome(data){
+    modal('서비스 감시',`<section id="monitorPanel" class="stack">
+      <div class="studioDevice">${svg('Bell')}<strong id="homeSummary" aria-live="polite"></strong></div>
+      <p>노트북에서 감지한 이상 징후를 알려 드려요. 대상과 상세 기록은 노트북의 감시 화면에서 확인하세요.</p>
+      ${pushControls(data)}</section>`);
+    updateHome(data);
+    const el=$('#pushSwitch');
+    if(el)el.onclick=async()=>{
+      el.disabled=true;
+      try{await togglePush(data,el)}
+      catch{if(shown(el))notify('이 기기의 알림 권한과 HTTPS 연결을 확인해 주세요.')}
+      finally{el.disabled=false}
+    };
   }
   function render(data){
     const {sources,signals,events}=data;
     const failed=sources.filter(s=>!s.ok).length;
     const unread=events.filter(e=>!e.ack).length;
-    const subscribed=pushSupport&&Notification.permission==='granted'&&Date.now()-pref('monitorPush',0)<30*86400000;
     badge(unread);
     const latest=events[0]?.id;
-    if(latest)save('alertSeen',latest);
+    mark(latest);
     const controls=`<div class="turnLinks"><button class="soft" id="runCheck" ${!data.enabled||data.checking?'disabled':''}>${svg('RefreshCw')}지금 점검</button>
       ${getState().owner?`<button class="soft" id="toggleChecks">감시 ${data.enabled?'끄기':'켜기'}</button>`:''}</div>`;
     const eventRows=events.map((event,i)=>`<article class="studioCard warning" data-importance="${event.level==='critical'?'critical':'warn'}">
@@ -93,9 +144,7 @@ export function createAlerts({api,getState,modal,notify,respond,pair,safe,svg,ro
         ${signals.map(s=>`<div class="record"><strong>${safe(s.target)} · ${safe(s.label)}</strong>${Number(s.value.toFixed(2)).toLocaleString('ko-KR')} ${safe(label[s.unit]||s.unit)} · ${date(s.at)}</div>`).join('')}</details>
       <details><summary>경보 기준과 증거 보관</summary><p>CPU 85% 이상, 공간 2 GiB 미만, 서버 오류·지연, 15분 동안 AWS 로그인 실패 3회 이상과 보안 설정 변경을 확인해요. 5분간 요청 1만 건 또는 2 GiB 이상, 평소의 5배가 넘는 대량 유입도 경보 대상이에요. 데이터가 없는 구간은 판정하지 않아요.</p>
         <p>노트북의 .local/evidence에 발생 시각과 관측값을 기록해요. 같은 종류와 심각도의 경보는 30분에 한 번, 노트북 1 GiB 미만 경고는 12시간에 한 번만 알려요. 최근 60건까지 이 화면에서 확인할 수 있어요.</p></details>
-      <strong>이 기기의 알림</strong>
-      <p>앱을 열어 두면 15초마다 새 경보를 확인해요. ${pushSupport?'푸시를 켜면 잠금 화면에도 요약을 보내요. 등록 기간은 최대 30일이에요.':'iPad 푸시는 HTTPS로 접속해 홈 화면에 추가한 웹 앱에서 켜 주세요.'}</p>
-      ${pushSupport?`<button class="soft" data-on="${subscribed?'yes':'no'}" id="pushSwitch">${svg('Bell')}푸시 알림 ${subscribed?'끄기':'켜기'}</button>`:''}
+      ${pushControls(data)}
       ${row('studio','개발실로','ChevronLeft')}</section>`);
     const parent=$('#monitorPanel');
     function bind(selector,handler){

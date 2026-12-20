@@ -128,11 +128,10 @@ export function createActions({submit,getState,api,modal,close,notify,respond,sa
 
 
   function youtube(){
-    if(privateOnly())return showPair();
     const ctrls=[['previous','이전 영상','SkipBack'],['play','재생','CirclePlay'],['pause','일시정지','Pause'],
       ['next','다음 영상','SkipForward'],['back','10초 전','RotateCcw'],['forward','10초 후','RotateCw'],
       ['mute','음소거','VolumeX'],['unmute','소리 켜기','Volume2']];
-    modal('유튜브 · 컴퓨터 유즈',`<p>${getState().codex?'연결된 Codex가 PC의 유튜브 탭에서 작업해요. 버튼을 누르면 요청을 보내고, 결과는 작업 기록에 남겨요.':'PC 설정에서 Codex 대화를 먼저 연결하세요.'}</p>
+    modal('유튜브 · 컴퓨터 유즈',`<p>노트북에서 유튜브를 제어합니다. 결과는 작업 기록에서 확인하세요.</p>
       <form id="mediaRequest" class="stack">
         ${field('query','듣고 싶은 노래 또는 영상 링크','','required maxlength="1400" placeholder="가수와 곡 제목, 유튜브 주소"')}
         <div class="mediaRow"><button class="primary" value="watch">${svg('CirclePlay')}재생 요청</button><button class="soft" value="search">${svg('Search')}검색만</button></div>

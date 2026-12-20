@@ -5,12 +5,13 @@ import {fileURLToPath} from 'node:url';
 // This suite is part of the installed app. No path, command or arguments come from the client.
 export async function selfCheck(run=promisify(execFile)) {
   await run(process.execPath,['--test','--test-concurrency=1',
-    'test/korean.test.mjs','test/speech.test.mjs','test/english.test.mjs','test/routines.test.mjs'],{
+    'test/korean.test.mjs','test/speech.test.mjs','test/english.test.mjs','test/routines.test.mjs',
+    'test/eyes.test.mjs','test/conversation.test.mjs'],{
     cwd:fileURLToPath(new URL('../',import.meta.url)),shell:false,windowsHide:true,
     timeout:60_000,maxBuffer:256*1024,
     env:{SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP,PATH:process.env.PATH},
   });
-  return '한국어·영어 명령, 음성 인식과 반복 작업 단위 테스트를 통과했어요.';
+  return '한국어·영어 명령, 카메라, 음성 인식과 반복 작업 단위 테스트를 통과했어요.';
 }
 
 export function routineHandlers({monitor,storage,list}){

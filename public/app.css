@@ -389,3 +389,15 @@ body.solo{height:100dvh;background:radial-gradient(ellipse at 50% 45%,#fff5fd 0%
 .solo #calendarAlert{display:none}
 html:fullscreen body.solo,html:-webkit-full-screen body.solo{width:100%;height:100%}
 @media(prefers-reduced-motion:reduce){.solo .stage #character:before{animation:none!important}}
+.eyePanel{display:grid;gap:13px;justify-items:stretch;text-align:center}
+.eyePanel strong{color:#8b174e;font-size:18px}
+.eyePanel p,.eyePanel small{font-size:14px;line-height:1.55;margin:0;color:#674258}
+.eyePanel small{font-size:12px}
+.eyeLens{align-self:center;justify-self:center;display:grid;place-items:center;width:84px;aspect-ratio:1;border-radius:50%;background:linear-gradient(135deg,#ffdeed,#fff,#faaddf 61%,#ccacf9);box-shadow:0 7px 18px #e270bf33,inset 0 0 0 3px #fff9}
+.eyeLens i{width:66%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff 6%,transparent 10%),radial-gradient(circle at 62% 71%,#e7e2ff 1%,transparent 11%),radial-gradient(circle,#3b1a4b 27%,#8e53ac 32%,#fb84d2 54%,#4f3262 65%,#fff 71%)}
+.eyeActions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#eyeVideo{width:100%;max-height:33dvh;object-fit:contain;background:#35162e;border-radius:20px}
+#eyeStatus{position:fixed;z-index:12;bottom:max(20px,env(safe-area-inset-bottom));left:max(14px,env(safe-area-inset-left));display:flex;align-items:center;gap:9px;min-height:44px;padding:8px 14px;border-radius:24px;background:#412037e8;color:white;font-size:13px;box-shadow:0 4px 16px #70235429}
+.solo #eyeStatus{top:max(16px,env(safe-area-inset-top));bottom:auto}
+#eyeStatus:before{content:'';width:9px;height:9px;border-radius:50%;background:#6dffb6;box-shadow:0 0 9px #6dffb690}
+#eyeStatus svg{width:16px;height:16px}

@@ -76,6 +76,7 @@
           <button type="submit" id="send" aria-label="전송"><i data-icon="ArrowUp"></i></button>
         </form>
         <div class="chips">
+          <button data-do="eyes"><i data-icon="Camera"></i>카메라</button>
           <button data-do="studio"><i data-icon="SquareTerminal"></i>개발실</button>
           <button data-do="debate"><i data-icon="MessageCircle"></i>AI 토론</button>
           <button id="alertShortcut" data-do="monitor"><i data-icon="Bell"></i>감시</button>
@@ -123,6 +124,7 @@
       <button class="primary">연결하기</button><button type="button" id="reconnect" class="soft">자동 연결 다시 확인</button><p class="error" role="alert"></p>
     </form>
   </dialog>
+  <button id="eyeStatus" data-do="stopEyes" aria-label="카메라 끄기" hidden><span></span><i data-icon="X"></i></button>
   <button id="calendarAlert" hidden aria-live="polite"></button>
   <div id="toast" role="status" hidden></div>
 </body>

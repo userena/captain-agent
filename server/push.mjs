@@ -1,14 +1,20 @@
-import {createECDH,ECDH,randomUUID} from 'node:crypto';
+import {createECDH,createHash,ECDH,randomUUID} from 'node:crypto';
 import {lstatSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {generateVAPIDKeys,sendNotification} from 'web-push';
 
 const maxSubscriptions=12;
+const maxHome=8; // Leave slots for the laptop and paired clients.
 const maxAge=30*24*60*60*1000;
 const payload=JSON.stringify({title:'Captain Agent',body:'이상 징후가 감지됐어요. 자세한 내용을 확인하세요.'});
 const invalid=()=>new Error('브라우저 알림 등록 정보를 다시 확인해 주세요.');
 const ownerError=()=>new Error('알림을 등록한 기기에서 다시 시도해 주세요.');
 const validClient=client=>typeof client==='string' && /^[a-f0-9]{64}$/.test(client);
+// Automatic Wi-Fi clients have no session. Require the exact browser
+// subscription (including both keys) to renew or remove a registration.
+const homeClient=({endpoint,keys})=>'home:'+createHash('sha256')
+  .update(JSON.stringify([endpoint,keys.p256dh,keys.auth])).digest('hex');
+const isHome=entry=>entry.client.startsWith('home:');
 const record=(obj,fields)=>obj!==null && typeof obj==='object' && Object.getPrototypeOf(obj)===Object.prototype &&
   Object.keys(obj).every(key=>fields.includes(key));
 
@@ -64,8 +70,9 @@ function read(file){
     if(!pair.getPublicKey().equals(bytes(data.vapid.publicKey,65)))throw invalid();
     const seen=new Set();
     const entries=data.entries.map(entry=>{
-      if(!record(entry,['client','subscription']) || !validClient(entry.client))throw invalid();
+      if(!record(entry,['client','subscription']))throw invalid();
       const subscription=validate(entry.subscription);
+      if(!validClient(entry.client) && entry.client!==homeClient(subscription))throw invalid();
       if(subscription.expirationTime===null || seen.has(subscription.endpoint))throw invalid();
       seen.add(subscription.endpoint);
       return {client:entry.client,subscription};
@@ -93,22 +100,20 @@ export function createPush({dataDir,send=sendNotification}){
   }
   if(!state)save([],generateVAPIDKeys());
 
-  function subscribe(input,client){
-    if(!validClient(client))throw ownerError();
-    const subscription=validate(input);
+  function add(subscription,client){
     subscription.expirationTime=Math.min(subscription.expirationTime??Infinity,Date.now()+maxAge);
     if(expired(subscription))throw invalid();
     const entries=state.entries.filter(e=>!expired(e.subscription));
     const index=entries.findIndex(e=>e.subscription.endpoint===subscription.endpoint);
     if(index!==-1 && entries[index].client!==client)throw ownerError();
     if(index===-1 && entries.length>=maxSubscriptions)throw new Error('알림은 최대 12개까지 등록할 수 있어요.');
+    if(index===-1 && client.startsWith('home:') && entries.filter(isHome).length>=maxHome)
+      throw new Error('자동 연결 기기의 알림 등록 한도에 도달했어요.');
     entries[index===-1?entries.length:index]={client,subscription};
     return save(entries);
   }
 
-  function unsubscribe(input,client){
-    if(!validClient(client))throw ownerError();
-    const address=endpoint(input);
+  function remove(address,client){
     const entry=state.entries.find(e=>e.subscription.endpoint===address);
     if(entry && entry.client!==client)throw ownerError();
     return entry?save(state.entries.filter(e=>e!==entry)):{ok:true};
@@ -137,7 +142,26 @@ export function createPush({dataDir,send=sendNotification}){
   }
   return {
     get publicKey(){return state.vapid.publicKey},
-    subscribe,unsubscribe,notify,
+    subscribe(input,client){
+      if(!validClient(client))throw ownerError();
+      return add(validate(input),client);
+    },
+    unsubscribe(input,client){
+      if(!validClient(client))throw ownerError();
+      return remove(endpoint(input),client);
+    },
+    subscribeHome(input){
+      const sub=validate(input);
+      return add(sub,homeClient(sub));
+    },
+    unsubscribeHome(input){
+      const sub=validate(input);
+      return remove(sub.endpoint,homeClient(sub));
+    },
+    revokeHome(){
+      if(state.entries.some(isHome))save(state.entries.filter(entry=>!isHome(entry)));
+    },
+    notify,
     revoke:()=>save([]),
   };
 }

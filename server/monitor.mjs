@@ -153,6 +153,32 @@ export function createMonitor({dataDir,getProfile,readJSON,writeJSON,push,storag
     if(!enabled())return Promise.resolve();
     return current??=run().catch(()=>{partial=true}).finally(()=>{current=undefined});
   }
+  // Separate from request(): even subscription responses for automatic
+  // clients must never include the private snapshot or evidence identifiers.
+  async function home({op,subscription}={}, {secure=false}={}){
+    if(op==='summary'){
+      const pending=enabled()?state.events.filter(event=>!event.ack):[];
+      const database=event=>['storage','connections'].includes(event.key) ||
+        (event.key==='cpu' && aws?.databases.some(db=>db.id===event.target));
+      const serverKeys=['health','cpu','latency','errorRate','errors','clientErrorRate','clientErrors','requests','traffic'];
+      const performance=state.snapshots.performance;
+      return {
+        enabled:enabled(),
+        covered:!!(enabled() && awsReady() && performance?.signals?.length && performance.sources?.every(s=>s.ok)),
+        unread:pending.length,
+        latest:pending.length?digest('home-alert:'+state.events[0].id):null,
+        database:pending.some(database),
+        server:pending.some(event=>serverKeys.includes(event.key)&&!database(event)),
+        critical:pending.some(event=>event.level==='critical'),
+        ...(secure===true && push && {publicKey:push.publicKey}),
+      };
+    }
+    if(!push || secure!==true)throw new Error('집 Wi-Fi의 HTTPS 주소에서 알림을 설정해 주세요.');
+    if(op==='subscribe')await push.subscribeHome(subscription);
+    else if(op==='unsubscribe')await push.unsubscribeHome(subscription);
+    else throw new Error('알림 요청을 확인해 주세요.');
+    return {ok:true};
+  }
   async function request({op='status',id,enable,subscription,endpoint}={},client){
     if(op==='status')return snapshot();
     if(op==='summary')return {latest:state.events[0]?.id,unread:state.events.filter(e=>!e.ack).length};
@@ -182,5 +208,5 @@ export function createMonitor({dataDir,getProfile,readJSON,writeJSON,push,storag
     }else throw new Error('감시 요청을 확인해 주세요.');
     return snapshot();
   }
-  return {request,check,failedPairing};
+  return {request,home,check,failedPairing};
 }

@@ -52,7 +52,7 @@ export function createStudioPanel(ctx) {
     const device=getState().devices.find(d=>d.kind==='pc')?.name||'내 노트북';
     const tile=(id,icon,title,caption)=>`<button type="button" data-do="${id}">${svg(icon)}<strong>${title}</strong><small>${caption}</small></button>`;
     modal('Captain Agent 개발실',`<div class="studioDevice">${svg('Laptop')}<div><small>실행하는 컴퓨터</small><strong>${safe(device)}</strong></div>${svg('Wifi')}</div>
-      <p>${guest()?'개인 작업을 시작하려면 노트북에서 받은 코드로 인증하세요.':'노트북이 켜져 있으면 이 화면을 닫아도 테스트와 토론은 계속돼요.'}</p>
+      <p>${guest()?'집 Wi-Fi에 연결했어요. 앱 테스트와 서버·DB 상태를 바로 요청할 수 있어요.':'노트북이 켜져 있으면 이 화면을 닫아도 테스트와 토론은 계속돼요.'}</p>
       <section class="studioGrid">
         ${tile('lab','ListChecks','Linux 테스트','WSL · Ubuntu')}
         ${tile('dev','SquareTerminal','개발 도구','터미널 · VS Code · Docker')}
@@ -222,8 +222,8 @@ export function createStudioPanel(ctx) {
     if(active(room))setTimeout(poll,3500);
   }
   async function debate(task={}){
-    if(guest())return modal('AI 토론방',`<p>초대받은 차례에 참여하거나 내 기기로 인증하고 토론을 진행하세요.</p>
-      ${button('join','초대 번호로 참여','Wifi','primary')}${row('connect','내 기기로 인증','LockKeyhole')}`);
+    if(guest())return modal('AI 토론방',`<p>초대받은 차례에 참여할 수 있어요. 새 토론은 노트북에서 열어 주세요.</p>
+      ${button('join','초대 번호로 참여','Wifi','primary')}${row('connect','집 Wi-Fi에서 가능한 작업','Wifi')}`);
     modal('AI 토론방','<p id="checkingRoom">노트북에서 토론방을 열고 있어요…</p>'+back);
     const node=$('#checkingRoom');
     const data=await api('discuss',{op:'status'});

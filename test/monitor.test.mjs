@@ -298,3 +298,39 @@ test('subscription routes require a secure client and delivery or persistence er
   assert.ok(status.storageIssue && status.partial);
   assert.doesNotMatch(JSON.stringify(status),/private path|private endpoint/);
 });
+
+test('automatic Wi-Fi sees only a stable plain summary, never private targets, evidence or settings',async t=>{
+  const performance=async()=>observation(point('storage',0.2,epoch,'private-database'),point('health',1,epoch,'private-server'));
+  const {monitor,push,restart}=await fixture(t,{collectors:{performance}});
+  await monitor.check();
+  const {events}=await monitor.request();
+  const summary=await monitor.home({op:'summary'});
+  assert.deepEqual(summary,{enabled:true,covered:true,unread:2,server:true,database:true,critical:true,latest:summary.latest});
+  assert.match(summary.latest,/^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(summary),/private|target|sources|sha256|publicKey/);
+  for(const event of events)assert.ok(!JSON.stringify(summary).includes(event.id));
+  assert.deepEqual(await restart().home({op:'summary'},{secure:true}),{...summary,publicKey:push.publicKey});
+  assert.equal(push.notify.mock.callCount(),1);
+  for(const op of ['status','check','ack','download','settings',undefined])
+    await assert.rejects(monitor.home({op,id:events[0].id,enable:false},{secure:true}));
+  assert.deepEqual(await monitor.home({op:'summary'}),summary);
+  await monitor.request({op:'ack',id:events[0].id});
+  assert.equal((await monitor.home({op:'summary'})).unread,1);
+  await monitor.request({op:'ack',id:events[1].id});
+  assert.deepEqual(await monitor.home({op:'summary'}),{enabled:true,covered:true,unread:0,server:false,database:false,critical:false,latest:null});
+});
+
+test('automatic subscriptions require a trusted transport and discard any private response',async t=>{
+  const {monitor,push}=await fixture(t);
+  const subscription={endpoint:'private'};
+  for(const op of ['subscribe','unsubscribe']){
+    const fn=push[op+'Home']=t.mock.fn(()=>({private:'detail'}));
+    for(const secure of [false,undefined,'true'])
+      await assert.rejects(monitor.home({op,subscription,secure:true},{secure}),/HTTPS/);
+    assert.equal(fn.mock.callCount(),0);
+    assert.deepEqual(await monitor.home({op,subscription,client:'forged'},{secure:true}),{ok:true});
+    assert.deepEqual(fn.mock.calls[0].arguments,[subscription]);
+    assert.equal(push[op].mock.callCount(),0);
+  }
+  assert.equal((await monitor.home({op:'summary'})).covered,false);
+});

@@ -4,7 +4,7 @@ import {isNeighbor} from './network.mjs';
 import {prepareReplies,readReply,wrapPrompt} from './replies.mjs';
 
 const iconNames = 'House MonitorSmartphone Monitor History Sparkles Settings Tablet Wifi RefreshCw SquarePen Calculator FolderOpen Volume2 Volume1 VolumeX Mic MicOff Send ArrowUp ArrowUpRight ChevronRight ChevronLeft Plus X LoaderCircle Laptop Lightbulb Plug PlugZap Link LockKeyhole AudioLines CircleCheck Clock3 Mail Copy ClipboardList Power SlidersHorizontal MessageCircle CircleHelp ExternalLink ChevronDown FileText Bot Play CircleDot Command SquareTerminal WandSparkles Trash2 Ellipsis Pencil Check Keyboard Menu Bell CalendarDays CirclePlus ListChecks CircleAlert ScanQrCode QrCode Network LogOut StickyNote Maximize Minimize GitBranch GitCommitHorizontal Cloud Files FolderSync Undo2 CheckSquare2 Archive CheckCheck Download CirclePlay Pause SkipBack SkipForward RotateCcw RotateCw Search Square';
-const subset = Object.fromEntries(iconNames.split(' ').map(k => [k,icons[k]]));
+const subset = Object.fromEntries([...iconNames.split(' '),'Camera','CameraOff','SwitchCamera','Eye'].map(k => [k,icons[k]]));
 const publicFiles = {
   '/':'text/html; charset=utf-8',
   '/app.js':'text/javascript',
@@ -22,6 +22,8 @@ const publicFiles = {
   '/developer.js':'text/javascript',
   '/speech.js':'text/javascript',
   '/voice-controls.js':'text/javascript',
+  '/eyes.js':'text/javascript',
+  '/sight.js':'text/javascript',
   '/wake-word.mjs':'text/javascript',
   '/icons.js':'text/javascript',
   '/app.css':'text/css',
@@ -29,6 +31,9 @@ const publicFiles = {
   '/captain.js':'text/javascript',
   '/routines.js':'text/javascript',
   '/calendar.js':'text/javascript',
+  '/calendar-core.js':'text/javascript',
+  '/computers.js':'text/javascript',
+  '/concierge.js':'text/javascript',
   '/companion.js':'text/javascript',
   '/pretendard.woff2':'font/woff2',
   '/racing.woff2':'font/woff2',
@@ -36,11 +41,11 @@ const publicFiles = {
   '/app.webmanifest':'application/manifest+json',
 };
 
-async function payload(req) {
+async function payload(req,limit=16384) {
   let size=0;
   const chunks=[];
   for await (const chunk of req) {
-    if ((size+=chunk.length)>16384) throw new Error('요청이 너무 길어요.');
+    if ((size+=chunk.length)>limit) throw new Error('요청이 너무 길어요.');
     chunks.push(chunk);
   }
   try {
@@ -59,8 +64,8 @@ export async function readAvatar(classic, read=readFile) {
   return null;
 }
 
-export function handler({network, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, saveConfig, openWifi, stopWifi, wifiStatus,
-  automatic = () => false, avatar = readAvatar}) {
+export function handler({network, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, taskReplies, saveConfig, openWifi, stopWifi, wifiStatus,
+  computers, automatic = () => false, avatar = readAvatar}) {
   const owner = !network;
   const host = network?.address || '127.0.0.1';
   const rates = new Map();
@@ -126,7 +131,22 @@ export function handler({network, verifyHome, access, getService, monitor, routi
       if (req.method!=='POST' || !path.startsWith('/api/')) return fail(404,'찾을 수 없어요.');
       if (req.headers.origin!==origin || req.headers['content-type']!=='application/json' ||
           (req.headers['x-captain-agent']??req.headers['x-pang'])!=='1') return fail(403,'앱을 다시 열어 주세요.');
-      const data=await payload(req);
+      const vision=path==='/api/vision';
+      if(vision&&!owner&&(!secure||!allowed()))return fail(403,'집 Wi-Fi의 음성용 HTTPS 주소에서 카메라를 열어 주세요.');
+      const data=await payload(req,vision?2113536:16384);
+      if(path==='/api/home-poll'){
+        if(owner||!secure||!computers?.trusted(data.id,req.headers.authorization)||!await verifyHome(true)||
+           !computers.trusted(data.id,req.headers.authorization))return fail(403,'컴퓨터 연결을 확인해 주세요.');
+        const stop=new AbortController();
+        res.once('close',()=>stop.abort());
+        const result=await computers.poll(data,stop.signal);
+        if(!stop.signal.aborted)return reply(200,result);
+        return;
+      }
+      if(path==='/api/computers'){
+        if(!owner||!computers)return fail(403,'노트북에서 컴퓨터를 추가하거나 삭제할 수 있어요.');
+        return reply(200,await computers.manage(data));
+      }
       if (!owner) {
         if (path !== '/api/pair' && !allowed()) return fail(401,'PC와 먼저 연결해 주세요.');
         const wasPaired = paired();
@@ -158,7 +178,12 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         return reply(200,await routines.request(data,owner));
       }
       if (path==='/api/monitor') {
-        if(guest || (!owner && data.op==='settings'))return fail(403,privateAction);
+        if(guest){
+          if(!['summary','subscribe','unsubscribe'].includes(data.op)||(data.op!=='summary'&&!secure)||!monitor?.home)
+            return fail(403,privateAction);
+          return reply(200,await monitor.home(data,{secure}));
+        }
+        if(!owner && data.op==='settings')return fail(403,privateAction);
         const client=owner?'0'.repeat(64):secure?caller:null;
         return reply(200,await monitor.request(data,client));
       }
@@ -193,12 +218,26 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         }
         case '/api/agents':
           return reply(200,await getService().team(data));
+        case '/api/vision':
         case '/api/command': {
-          if (guest && ![undefined,'device','dot'].includes(data.route)) return fail(403, privateAction);
-          const result = await getService({guest,caller,authorized:stillAuthorized}).submit(data);
+          if(vision&&(typeof data.frame!=='string'||!data.frame.startsWith('data:image/jpeg;base64,')||data.route!==undefined))
+            return fail(400,'카메라에서 한 장을 다시 촬영해 주세요.');
+          if (guest && ![undefined,'device','dot','handoff','youtube'].includes(data.route)) return fail(403, privateAction);
+          const disconnect=new AbortController();
+          const abort=()=>disconnect.abort();
+          res.once?.('close',abort);
+          let result;
+          try{
+            const service=getService({guest,caller,authorized:stillAuthorized,signal:disconnect.signal});
+            result=vision?await service.see(data):await service.submit(data);
+          }
+          finally{res.off?.('close',abort)}
           if (guest && result.target === 'codex') return fail(403, privateAction);
           return reply(200,result);
         }
+        case '/api/task-replies':
+          if(!guest||!taskReplies)return fail(403,privateAction);
+          return reply(200,await taskReplies(data.ids,caller));
         case '/api/draft':
           if (typeof data.text !== 'string' || data.text.length>1400 || !data.text.trim()) return fail(400,'내용을 확인해 주세요.');
           await prepareReplies();

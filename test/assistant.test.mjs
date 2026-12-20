@@ -26,7 +26,7 @@ test('credentials never appear in browser responses and cannot be reused at anot
 test('only a deliberate Codex send queues an external job',async()=>{
   const queue = [];
   const svc = assistant({prefs:{...defaults,thread},cli:'codex.exe',queue:async(...args)=>{queue.push(args);return 'queued'}});
-  assert.equal((await svc.submit({text:'메일 내용 요약해 줘'})).type,'delegate');
+  assert.equal((await svc.submit({text:'메일 내용 요약해 줘'})).type,'answer');
   assert.equal((await svc.submit({text:'Dot에게 할 일 정리해 줘'})).type,'delegate');
   assert.equal(queue.length,0);
   assert.equal((await svc.submit({route:'codex',text:'할 일 정리해 줘'})).type,'queued');

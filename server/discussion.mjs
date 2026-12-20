@@ -1,6 +1,6 @@
 import { randomUUID, randomInt } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rmdir } from 'node:fs/promises';
+import { mkdtemp, open, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -13,28 +13,66 @@ const phases = { opening:'주장과 근거, 예상되는 단점을 제안하세�
   challenge:'앞선 다른 의견의 장점과 반론을 짚고 더 나은 대안을 제안하세요.',
   summary:'참석자들이 동의한 점, 남은 이견, 사용자가 결정할 다음 행동을 구분해 정리하세요. 없는 합의를 만들지 마세요.' };
 
-// Separate text-only conversation, never resume a coding thread with a participant's output.
-export async function codexText(cli, text, {signal, execute=run}={}) {
+// The only file allowed here is a validated camera frame in a fresh workspace.
+// Never resume a coding thread with a participant's output.
+export async function codexText(cli, text, {signal, execute=run,chatOnly=false,frame}={}) {
   if (!cli) throw new Error('노트북의 Codex 로그인을 확인해 주세요.');
+  if (frame!==undefined && (chatOnly!==true || !Buffer.isBuffer(frame) || frame.length<32 ||
+      frame.length>1536*1024 || frame.readUInt16BE(0)!==0xffd8 || frame.readUInt16BE(frame.length-2)!==0xffd9))
+    throw new Error('카메라 사진을 확인해 주세요.');
+  signal?.throwIfAborted();
   const cwd = await mkdtemp(join(tmpdir(),'pang-dialog-'));
+  let image;
   try {
     const env = {};
     for (const key of ['PATH','PATHEXT','SystemRoot','WINDIR','APPDATA','LOCALAPPDATA','USERPROFILE',
       'HOME','TEMP','TMP','TMPDIR','LANG','CODEX_HOME']) if (process.env[key]) env[key] = process.env[key];
-    const task = execute(cli, ['exec','--ephemeral','--ignore-user-config','--no-subagents',
+    const chatOptions=chatOnly?[
+      ...['unified_exec','computer_use','browser_use','in_app_browser','hooks','plugins','image_generation',
+        'view_image','code_mode_host','multi_agent','remote_plugin'].flatMap(feature=>['--disable',feature]),
+      '-c','model_reasoning_effort="low"','-c','approval_policy="never"',
+    ]:[];
+    if (frame) {
+      const path = join(cwd,randomUUID()+'.jpg');
+      const file = await open(path,'wx',0o600);
+      image = path;
+      try { await file.writeFile(frame,{signal}); }
+      finally { await file.close(); }
+      chatOptions.push('--image',image);
+    }
+    signal?.throwIfAborted();
+    const task = execute(cli, ['exec','--ephemeral','--ignore-user-config','--no-subagents',...chatOptions,
       '--sandbox','read-only','--skip-git-repo-check','--disable','shell_tool','--disable','apps',
       '-c','web_search="disabled"','--color','never','--json','-'],
       {cwd,env,signal,timeout:90000,windowsHide:true,shell:false,maxBuffer:1024*1024});
     task.child.stdin.on('error',()=>{});
     task.child.stdin.end(text);
     const {stdout} = await task;
-    const messages = stdout.trim().split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line))
-      .filter(event=>event.type==='item.completed' && event.item?.type==='agent_message');
+    signal?.throwIfAborted();
+    const events=stdout.trim().split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line));
+    if(chatOnly&&events.some(e=>e.item&&!['agent_message','reasoning'].includes(e.item.type)&&
+        !(e.item.type==='error'&&e.item.severity==='warning')))throw new Error();
+    const messages = events.filter(event=>event.type==='item.completed' && event.item?.type==='agent_message');
     const reply = messages.at(-1)?.item?.text;
     if (!validText(reply,8000)) throw new Error();
     return reply.trim();
   } catch { throw new Error('노트북에서 Codex 응답을 받지 못했어요. 로그인과 사용 한도를 확인해 주세요.'); }
-  finally { await rmdir(cwd).catch(()=>{}); }
+  finally {
+    // On Windows an aborted child can briefly retain an open handle.
+    async function discard(remove,path) {
+      for (let attempt=0;;attempt++) {
+        try { await remove(path); return; }
+        catch (error) {
+          if (error.code==='ENOENT') return;
+          if (attempt>=4 || !['EPERM','EBUSY','EACCES'].includes(error.code))
+            throw new Error('임시 대화 파일을 지우지 못했어요.');
+          await new Promise(resolve=>setTimeout(resolve,50*(attempt+1)));
+        }
+      }
+    }
+    try { if (image) await discard(unlink,image); }
+    finally { await discard(rmdir,cwd); }
+  }
 }
 
 function prompt(room, next) {

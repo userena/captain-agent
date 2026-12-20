@@ -1,5 +1,9 @@
 node_modules/
 .local/
+# Per-computer downloads contain a unique secret. Track only the unconfigured template.
+home-computer.mjs
+home-computer (*).mjs
+!tools/home-computer.mjs
 *.log
 *.pem
 *.p8

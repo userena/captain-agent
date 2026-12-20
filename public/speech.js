@@ -79,7 +79,7 @@ export function createSpeech({ input, onListening, notify, onHear=()=>{}, langua
 // Listening is armed by a user gesture. Stop recognition before speaking or
 // dispatching anything, and ignore late results from an earlier utterance.
 export function createConversation({onText,onState,onFallback,onHear=()=>{},onStandby=()=>{},onSession=()=>{},language=()=> 'ko-KR',windowRef=window}) {
-  let listening, enabled=false, timer, quiet=0, standby=false, shortEnds=0;
+  let listening, enabled=false, timer, quiet=0, standby=false, shortEnds=0, hearingVoice=false;
   function release(mic){
     if(!mic||mic!==listening)return false;
     listening=null;
@@ -129,10 +129,10 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
       mic.lang=language()==='en-US'?'en-US':'ko-KR';
       mic.continuous=false;
       mic.interimResults=true;
-      let reacted=false;
+      hearingVoice=false;
       const hearing=()=>{
-        if(listening!==mic||reacted)return;
-        reacted=true;onHear();
+        if(listening!==mic||hearingVoice)return;
+        hearingVoice=true;onHear();
       };
       mic.onspeechstart=hearing;
       mic.onresult=e=>{
@@ -169,6 +169,11 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
       resetWait();
       if(!enabled){enabled=true;onSession(true)}
       listen();
+    },
+    pauseForReply(){
+      if(!listening||hearingVoice)return false;
+      clearTimeout(timer);
+      return release(listening);
     },
     stop,resume,get active(){return enabled},get listening(){return !!listening},get standby(){return standby},
   };

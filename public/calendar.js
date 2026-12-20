@@ -3,7 +3,7 @@ const reminders=[[null,'알림 없음'],[0,'시작할 때'],[5,'5분 전'],[10,'
 const when=e=>e.date+' · '+e.time;
 const visible=el=>el.isConnected && el.closest('dialog')?.open;
 
-export function createCalendarPanel({api,modal,safe,notify,svg}){
+export function createCalendarPanel({api,modal,safe,notify,svg,getState}){
   let refresh;
   function show(title,render){
     clearTimeout(refresh);
@@ -38,7 +38,7 @@ export function createCalendarPanel({api,modal,safe,notify,svg}){
     return pane;
   }
   async function calendar(task={}){
-    const loading=show('일정',()=>'<p role="status">PC에서 일정을 가져오고 있어요…</p>');
+    const loading=show('일정',()=>'<p role="status">일정을 가져오고 있어요…</p>');
     let state;
     try{state=await api('calendar',{op:'status'})}
     catch(error){
@@ -52,7 +52,7 @@ export function createCalendarPanel({api,modal,safe,notify,svg}){
     const perPage=20;
     const record=e=>'<div class="record"><time>'+safe(when(e))+'</time><strong>'+
       safe((e.done?'완료 · ':'')+e.title)+'</strong>'+safe(e.note)+'</div>';
-    const zone=()=>'<p>노트북 시간 기준 · '+safe(state.zone)+'</p>';
+    const zone=()=>'<p>'+(getState?.()?.paired===false?'이 브라우저에만 저장 · ':'노트북 시간 기준 · ')+safe(state.zone)+'</p>';
     const listTask=()=>({view,date});
     async function request(data,display){
       const current=document.querySelector('#sheetBody [data-calendar]');

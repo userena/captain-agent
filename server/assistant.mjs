@@ -1,3 +1,4 @@
+import {computerIntent} from './home-computers.mjs';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -14,6 +15,7 @@ import { createDevices } from './devices.mjs';
 import { createPC } from './pc.mjs';
 import { powerGuard } from './power.mjs';
 import { wrapPrompt } from './replies.mjs';
+import { projectRequest,infrastructureRequest } from './project-request.mjs';
 
 const exec = promisify(execFile);
 const cliOptions = { shell: false, windowsHide: true, timeout: 12000, maxBuffer: 65536 };
@@ -44,7 +46,7 @@ export async function locateCodex() {
 
 export async function queueCommand(file, thread, text, runner = exec) {
   if (!file || !uuid.test(thread)) throw new Error('PC 설정에서 Codex 대화를 연결해 주세요.');
-  if (!valid(text, 2100)) throw new Error('명령이 너무 길어요.');
+  if (!valid(text, 5000)) throw new Error('명령이 너무 길어요.');
   try {
     const { stderr } = await runner(file, ['queue', '--thread', thread, '--message=' + text, '--resume'], cliOptions);
     return stderr?.trim()
@@ -112,12 +114,17 @@ export function updatePreferences(prefs, request) {
   return validatePreferences(next);
 }
 
-export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devices = createDevices(prefs), queue = queueCommand, guard=powerGuard(), wake=null, guest=false, storage, work, organize,studio,agentPrefs}) {
+export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devices = createDevices(prefs), queue = queueCommand, guard=powerGuard(), wake=null, guest=false, storage, work, organize,studio,agentPrefs,converse,relay,ops,hosts}) {
   return {
     team:teamRouter({prefs,cli,queue,guest,agentPrefs}), storage, work, organize, studio,
+    async see({text,conversation,frame}){
+      if(!converse||!valid(text,1400)||!frame)throw new Error('카메라와 질문을 확인해 주세요.');
+      // An image and the model's description are never parsed as commands.
+      return {type:'answer',reply:await converse(text,conversation,frame),motion:'nod'};
+    },
     async snapshot(owner) {
       return {
-        devices: [...await pc.list(), ...await devices.list()],
+        devices: [...await pc.list(), ...await devices.list(), ...(hosts?.list()??[])],
         ...(wake && {wake}),
         dot: prefs.dot, codex: Boolean(cli && prefs.thread),
         dotUrl: /^https:\/\/chatgpt\.com\/dots\/[a-f0-9-]{36}~[a-f0-9]{32}$/.test(prefs.dotUrl)
@@ -131,13 +138,30 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
       if (!valid(text, 1400)) throw new Error('명령을 1~1,400자로 입력해 주세요.');
       const spoken=stripWakeWord(text);
       if(!request.route && !spoken)return {type:'answer',...wakeAnswer(text)};
+      if(request.route==='handoff'&&relay){
+        if(!['computer','dot','codex','call'].includes(request.target))throw new Error('작업 종류를 확인해 주세요.');
+        if(request.target==='call'&&(!/^업체 .{2,277}$/u.test(text)||text.length>280||/[\p{C}\p{Zl}\p{Zp}]/u.test(text)))
+          throw new Error('전화할 업체와 요청 내용을 확인해 주세요.');
+        return relay(request.target,text);
+      }
+      if(hosts){
+        const remote=!request.route?computerIntent(spoken,hosts.list()):
+          request.route==='device'&&typeof request.id==='string'&&request.id.startsWith('home-')?request:null;
+        if(remote?.panel)return {type:'panel',panel:'computers'};
+        if(remote)return {type:'action',reply:await hosts.run(remote.id,remote.action)};
+      }
       const commandText=englishCommand(text);
       if(!request.route){
         const use=/^(?:컴퓨터\s*유즈(?:로)?|computer use)[\s,:，]+([\s\S]+)$/i.exec(spoken);
-        if(use)return {type:'delegate',target:'computer',text:use[1].trim()};
+        if(use){
+          const task=use[1].trim();
+          const video=relay&&parseYoutube(task);
+          if(video&&video.action!=='panel')return relay('youtube',youtubeTask(video));
+          return relay?relay('computer',task):{type:'delegate',target:'computer',text:task};
+        }
         if(/^\/?(?:닷|도트|dot|코덱스|codex)(?:에게|한테|으로|로|아|야)?(?:\s|[:,：，]|$)/i.test(commandText)){
           const handoff=parseKorean(commandText);
-          if(handoff?.route)return {type:'delegate',target:handoff.route,text:handoff.text};
+          if(handoff?.route)return relay?relay(handoff.route,handoff.text):{type:'delegate',target:handoff.route,text:handoff.text};
           if(handoff?.reply)return {type:'answer',reply:handoff.reply};
         }
         const agenda=/^(?:(?:코덱스|codex)\s*)?(?:에이전트|작업\s*팀|하네스)/i.test(commandText)?null:calendarIntent(spoken);
@@ -146,13 +170,23 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
         if(/^(?:기기\s*연동|화면\s*공유|폰\s*연결|화면\s*연결|(?:show |open )?(?:my )?devices)[.!?]*$/i.test(commandText))return {type:'panel',panel:'companion'};
 
       }
+      if(!request.route&&ops){
+        const status=await ops(text);
+        if(status)return {type:'answer',reply:status,motion:'nod'};
+      }
+      if(!request.route&&relay){
+        const job=projectRequest(text)??infrastructureRequest(text);
+        if(job)return relay('codex',job.task);
+      }
       const panel = !request.route && (studio?.intent ?? studioIntent)(commandText);
       if(panel)return {type:'panel',...panel};
       const team = !request.route && teamIntent(commandText);
       if(team)return {type:'panel',panel:'team',task:team.task};
       const media = request.route==='youtube' ? request : !request.route && parseYoutube(commandText);
       if (media) {
-        if(media.action==='panel'||guest)return {type:'panel',panel:'youtube'};
+        if(media.action==='panel')return {type:'panel',panel:'youtube'};
+        if(relay)return relay('youtube',youtubeTask(media));
+        if(guest)return {type:'panel',panel:'youtube'};
         const task=youtubeTask(media);
         if(!cli||!prefs.thread)return {type:'delegate',target:'codex',text:task};
         const receipt=randomBytes(16).toString('hex');
@@ -165,6 +199,10 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
         commandText!==spoken ? parseKorean(commandText,catalog) : (englishReply(text,catalog) ?? parseKorean(text,catalog));
       if (intent?.panel) return {type:'panel',panel:intent.panel};
       if (!intent || intent.route) {
+        if(!intent&&!request.route){
+          if(!converse)return {type:'answer',reply:'노트북에서 대화 연결을 확인해 주세요.'};
+          return {type:'answer',reply:await converse(spoken,request.conversation),motion:'nod'};
+        }
         if (intent?.route === 'codex' && request.route === 'codex') {
           const task = request.computerUse===true
             ? '[Computer Use] 현재 로그인한 노트북에서 사용 가능한 Computer Use 도구로 요청을 처리하세요. 화면에서 결과를 확인하고 도구가 없으면 실행하지 못했다고 알려 주세요. 게시, 결제, 삭제, 데이터 외부 전송이나 권한 변경은 별도 확인하세요.\n'+text

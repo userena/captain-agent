@@ -1,0 +1,39 @@
+name: Windows checks and deployment package
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Test without private services
+        run: node --test --test-concurrency=2 test/*.test.mjs
+      - name: Check phone and tablet screens with synthetic audio and video
+        run: npm run test:ui
+      - name: Check developer tools
+        run: npm run test:studio
+      - name: Package tracked application files
+        if: github.event_name != 'pull_request'
+        run: node tools/package-release.mjs
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: captain-agent-windows-${{ github.sha }}
+          path: test-results/release/*
+          if-no-files-found: error
+          retention-days: 7
