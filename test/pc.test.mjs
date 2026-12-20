@@ -89,7 +89,9 @@ ${source}
 '@
 $type = [CaptainAgentPC].GetNestedType('Input', [Reflection.BindingFlags]::NonPublic)
 [Runtime.InteropServices.Marshal]::SizeOf([Type]$type)`;
-  const output = execFileSync(file, [...args.slice(0, -1), probe], options);
+  // Compiling .NET for the first time on a fresh Windows image can outlast
+  // the interactive key timeout. This probe never calls SendInput.
+  const output = execFileSync(file, [...args.slice(0, -1), probe], {...options,timeout:45_000});
   assert.equal(Number(output.toString()), process.arch === 'ia32' ? 28 : 40);
 });
 
