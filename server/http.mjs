@@ -21,6 +21,7 @@ const publicFiles = {
   '/lab.js':'text/javascript',
   '/developer.js':'text/javascript',
   '/speech.js':'text/javascript',
+  '/screen-speech.js':'text/javascript',
   '/voice-controls.js':'text/javascript',
   '/eyes.js':'text/javascript',
   '/sight.js':'text/javascript',
@@ -67,7 +68,7 @@ export async function readAvatar(classic, read=readFile) {
 }
 
 export function handler({network, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, taskReplies, saveConfig, openWifi, stopWifi, wifiStatus,
-  computers, calls, operations, controlStatus, automatic = () => false, avatar = readAvatar}) {
+  computers, calls, operations, controlStatus, screenSpeech, automatic = () => false, avatar = readAvatar}) {
   const owner = !network;
   const host = network?.address || '127.0.0.1';
   const rates = new Map();
@@ -134,8 +135,10 @@ export function handler({network, verifyHome, access, getService, monitor, routi
       if (req.headers.origin!==origin || req.headers['content-type']!=='application/json' ||
           (req.headers['x-captain-agent']??req.headers['x-pang'])!=='1') return fail(403,'앱을 다시 열어 주세요.');
       const vision=path==='/api/vision';
+      const audio=path==='/api/screen-speech';
+      if(audio&&!owner&&(!secure||!allowed()))return fail(403,'노트북 음성 인식은 집 Wi-Fi의 HTTPS 주소에서 사용하세요.');
       if(vision&&!owner&&(!secure||!allowed()))return fail(403,'집 Wi-Fi의 음성용 HTTPS 주소에서 카메라를 열어 주세요.');
-      const data=await payload(req,vision?2113536:16384);
+      const data=await payload(req,vision?2113536:audio?860000:16384);
       if(path==='/api/home-poll'){
         if(owner||!secure||!computers?.trusted(data.id,req.headers.authorization)||!await verifyHome(true)||
            !computers.trusted(data.id,req.headers.authorization))return fail(403,'컴퓨터 연결을 확인해 주세요.');
@@ -226,6 +229,19 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         case '/api/mobile-voice':
           if(!owner || data.op!=='setup' || !mobileVoice)return fail(403,'노트북에서만 설정할 수 있어요.');
           return reply(200,await mobileVoice.setup());
+        case '/api/screen-speech': {
+          if(!screenSpeech)return reply(200,{ready:false});
+          const controller=new AbortController();
+          const stop=()=>controller.abort();
+          res.once?.('close',stop);
+          try{
+            const result=await screenSpeech(data,{signal:controller.signal});
+            if(controller.signal.aborted)return;
+            if(!owner&&(!stillAuthorized()||!await verifyHome(false)))return fail(403,'집 Wi-Fi에 다시 연결해 주세요.');
+            // Recognition is separate from the reviewed desktop handoff.
+            return reply(200,data.op==='status'?{ready:result.ready===true}:{text:result.text||''});
+          }finally{res.off?.('close',stop)}
+        }
         case '/api/control-status': {
           const status=await controlStatus();
           return reply(200,{configured:status.configured===true,

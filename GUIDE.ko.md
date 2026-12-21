@@ -80,7 +80,38 @@ Wi-Fi가 바뀌면 휴대폰·iPad 접근과 조명·플러그 제어가 중지�
 
 **메뉴에서 입력하기** · 마이크로 말하거나 글을 쓴 다음 화살표를 눌러요. 앱 마이크는 지원 브라우저의 한국어 또는 영어 음성 인식을 사용합니다. 기기나 브라우저 설정에 따라 음성 인식 서비스가 오디오를 처리할 수 있어요. 기본 HTTP 접속에서는 iPad 입력 칸을 누르고 **키보드의 마이크**를 사용하세요. [Apple의 받아쓰기 안내](https://support.apple.com/guide/ipad/dictate-text-ipad997d9642/ipados)
 
-휴대폰과 iPad에서 직접 마이크를 쓰려면 [집 Wi-Fi 음성 연결 안내](tools/voice-https.md)를 따라 HTTPS를 설정하세요. 기기에서 인증서를 확인하고 마이크 권한을 허용하세요. 음성 인식은 브라우저가 선택한 언어를 지원해야 합니다. 주소나 브라우저가 바뀌면 저장된 일정과 설정도 분리됩니다.
+휴대폰과 iPad에서 직접 마이크를 쓰려면 [집 Wi-Fi 음성 연결 안내](tools/voice-https.md)를 따라 HTTPS를 설정하세요. 기기에서 인증서를 확인하고 마이크 권한을 허용하세요. 기본 음성 인식은 브라우저가 선택한 언어를 지원해야 합니다. 주소나 브라우저가 바뀌면 저장된 일정과 설정도 분리됩니다.
+
+### 노트북에서 음성 인식하기
+
+브라우저가 말을 잘 인식하지 못할 때 **컴퓨터 유즈 → 노트북에서 음성 인식**을 선택하세요. 화면 작업을 요청할 때만 쓰는 선택 기능입니다. 캐릭터를 눌러 시작하는 기본 대화는 그대로 유지됩니다.
+
+1. 메뉴에서 **한국어** 또는 **EN**을 고르고 위 버튼을 누르세요. 노트북에서는 로컬 주소를, 휴대폰과 iPad에서는 집 Wi-Fi의 HTTPS 주소를 사용하세요.
+2. 마이크를 허용하고 한 번에 최대 20초 동안 말하세요. 약 1초간 말을 멈추거나 **듣기 마치기**를 누르면 녹음이 끝납니다. 앱은 음성을 노트북으로 보내 메모리에서 문자로 바꾸고 녹음 파일을 남기지 않습니다.
+3. 숫자와 작업 대상을 확인하고 잘못 들은 부분을 고치세요. **Codex에 요청**을 눌러야 검토한 문장으로 작업을 요청합니다. 집 Wi-Fi 자동 연결에서는 노트북의 승인 절차도 거칩니다. 다시 녹음하려면 **다시 말하기**, 보내지 않으려면 **취소**를 누르세요.
+
+#### Windows 노트북에 처음 설치하기
+
+패키지와 모델은 앱에 포함되지 않습니다. [Python 3.13 64비트](https://www.python.org/downloads/windows/)와 pip를 준비하고 앱 폴더에서 PowerShell로 실행하세요. 아래 명령은 [다국어 모델](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin) 약 190MB를 내려받고 SHA-256을 확인합니다. [출처와 라이선스](THIRD_PARTY_NOTICES.md#노트북-음성-인식)
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $dir = '.local\screen-speech'
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    python -m pip install --only-binary=:all: --target "$dir\deps" pywhispercpp==1.5.1 numpy==2.5.5
+    if ($LASTEXITCODE -ne 0) { throw '음성 인식 패키지 설치 실패' }
+    $model = 'ggml-small-q5_1.bin'
+    $uri = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$model"
+    Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile "$dir\$model.part"
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "$dir\$model.part").Hash
+    if ($hash -ne 'AE85E4A935D7A567BD102FE55AFC16BB595BDB618E11B2FC7591BC08120411BB') { throw '모델 파일 확인 실패' }
+    Move-Item -LiteralPath "$dir\$model.part" -Destination "$dir\$model"
+    python -I -c "import json,sys; print(json.dumps(dict(python=sys.executable)))" | Set-Content -Encoding UTF8 -LiteralPath "$dir\python.json"
+}
+```
+
+**컴퓨터 유즈**를 다시 열어 버튼이 나타나는지 확인하세요. 버튼이 없으면 접속 주소와 `.local/screen-speech/`의 `python.json`에 기록된 Python 절대 경로, `deps/`, 모델 파일을 확인하세요. 이 폴더는 공유하지 마세요. 무음이거나 인식이 불확실하면 문장이 표시되지 않을 수 있습니다. 노트북 전체에서 한 번에 한 건, 분당 최대 10건을 인식하며 한 건의 처리 시간은 최대 45초입니다.
 
 ### 바로 대화하기
 
@@ -349,6 +380,8 @@ WSL의 Ubuntu에서 Docker 엔진을 쓴다면 `.local/docker.json`에 `distro`�
 ### Captain Agent에서 말할 때
 
 - 캐릭터를 누르고 “닷아, 컴퓨터 유즈로 메모장 열어 줘”라고 하거나 **컴퓨터 유즈 → 음성으로 화면 작업 요청**을 선택해 한 가지 작업만 말합니다. 이 버튼은 한 번 듣고 종료합니다. “취소”라고 말하면 전송하지 않습니다.
+- 브라우저의 인식 결과가 비어 있거나 보내기 전에 문장을 수정하려면 [노트북에서 음성 인식하기](#노트북에서-음성-인식하기)를 사용하세요.
 - 위 경로와 운영실의 화면 작업은 기본적으로 설정한 Codex 대화에 직접 전달합니다. Dot에 따로 메시지를 보내려면 **내 Dot에 보내기**를 선택하세요. 집 Wi-Fi 자동 연결에서 자유 형식 명령을 보낼 때는 노트북에서 요청을 확인합니다.
 - 컴퓨터 유즈 화면에는 기존 대화 설정 여부와 로컬 Codex의 기능 플래그가 표시됩니다. 이 표시만으로 Dot의 접근 허용이나 실제 도구 실행까지 확인할 수는 없습니다. 실행 시작이 불분명할 때는 중복 전송하지 말고 기존 작업을 확인하세요.
+- Windows에서는 컴퓨터 유즈를 쓸 수 있는 **Codex 데스크톱의 일반 대화**를 작업 대상으로 설정하고 앱을 열어 두세요. 종료된 하위 에이전트는 직접 보낸 명령을 받지 못할 수 있어요. 실행 시작을 확인할 수 없다는 안내가 떠도 해당 대화에서 이미 실행 중이거나 승인을 기다리고 있을 수 있습니다. 화면 확인 후 돌아온 답장은 **작업 기록**에 표시됩니다.
 - 스킬의 보조 도구 `node scripts/relay.mjs status`는 노트북의 Captain Agent가 실행 중일 때 사용할 수 있습니다. 특정 기존 대화에 전달하라고 요청한 경우에만 보조 도구를 사용합니다. 이미 해당 대화에서 실행 중이라면 컴퓨터 유즈를 직접 사용합니다.

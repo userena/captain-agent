@@ -6,6 +6,18 @@ Captain Agent에서 직접 작성한 코드는 [MIT 라이선스](LICENSE)를 �
 
 [OpenAI Codex CLI](https://github.com/openai/codex)는 [Apache License 2.0](https://github.com/openai/codex/blob/main/LICENSE)으로 공개된 도구입니다. Captain Agent는 사용자가 설치한 CLI를 호출하며 바이너리를 재배포하지 않습니다. ChatGPT, Dot 및 Computer Use 서비스에는 각 서비스의 약관과 사용량 제한이 적용됩니다.
 
+## 노트북 음성 인식
+
+[선택 설치](GUIDE.ko.md#노트북에서-음성-인식하기) 시 아래 구성 요소를 사용합니다. Python 패키지와 모델 파일은 저장소와 배포용 ZIP에 포함하지 않습니다.
+
+| 구성 요소 | 라이선스 | 용도 |
+| --- | --- | --- |
+| [OpenAI Whisper](https://github.com/openai/whisper#license) · [ggml-small-q5_1.bin](https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-small-q5_1.bin) | MIT | 한국어와 영어를 인식하는 다국어 모델의 양자화 버전 |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [pywhispercpp 1.5.1](https://pypi.org/project/pywhispercpp/1.5.1/) | MIT | 노트북에서 모델 실행 및 Python 연동 |
+| [NumPy 2.5.5](https://pypi.org/project/numpy/2.5.5/) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | PCM 음성 데이터를 모델 입력으로 변환 |
+
+설치된 패키지와 그 의존성의 개별 고지는 `.local/screen-speech/deps/` 아래 각 `*.dist-info` 폴더에서 확인할 수 있습니다.
+
 ## 브라우저에 제공하는 아이콘과 글꼴
 
 서버는 설치된 패키지에서 화면에 필요한 아이콘과 글꼴을 읽어 브라우저로 보냅니다. 다음 파일에는 각 패키지의 저작권 고지와 라이선스 원문이 들어 있습니다.

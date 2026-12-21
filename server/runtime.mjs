@@ -5,6 +5,7 @@ import {createDirectChat} from './direct-chat.mjs';
 import {createDesktopRelay} from './desktop-relay.mjs';
 import {createDesktopReview} from './desktop-review.mjs';
 import {createControlStatus} from './control-status.mjs';
+import {createScreenSpeech} from './screen-speech.mjs';
 import {createRoutines} from './routines.mjs';
 import {routineHandlers,selfCheck} from './routine-handlers.mjs';
 import {createOpsStatus} from './ops-status.mjs';
@@ -87,6 +88,7 @@ export function createRuntime({
   const accessFile = join(directory, 'access.json');
   let prefs = validatePreferences({ ...defaults, ...readJSON(preferencesFile, {}) });
   const controlStatus=createControlStatus({cli,hasThread:()=>!!prefs.thread});
+  const screenSpeech=createScreenSpeech({directory});
   const desktop=createDesktopRelay({queue:task=>dispatch(cli,prefs.thread,task),read:readTaskReply});
   const calls=createCalls({provider:voiceProvider,enabled:allowCalls,review});
   const push=createPush({dataDir:directory});
@@ -282,7 +284,7 @@ export function createRuntime({
         const url = `${tls ? 'https' : 'http'}://${network.address}:${port}/`;
         const binding = { network, identity, url, checked: Date.now(), cancel: new AbortController(), guard:powerGuard() };
         const handle = handler({
-          network, access, monitor, routines, calendar, companion, mobileVoice, computers, calls, operations, controlStatus, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
+          network, access, monitor, routines, calendar, companion, mobileVoice, computers, calls, operations, controlStatus, screenSpeech, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
           automatic: () => auto && active === binding,
         });
         const server = await bind({ network, port, tls, handle });
@@ -331,7 +333,7 @@ export function createRuntime({
   }
 
   return {
-    monitor, routines, calendar, companion, mobileVoice, calls, operations, controlStatus, computers:{
+    monitor, routines, calendar, companion, mobileVoice, calls, operations, controlStatus, screenSpeech, computers:{
       async manage(data){
         if(data.op==='add'&&!await verifyHome())throw new Error(homeError);
         return computers.manage(data,[prefs.pcName,...createDevices(prefs).catalog().map(d=>d.name)]);

@@ -15,6 +15,7 @@ import {createAlerts} from './monitor.js';
 import {createActions} from './actions.js';
 import icons from './icons.js';
 import {createSpeech,createConversation} from './speech.js';
+import {createScreenRecorder} from './screen-speech.js';
 import {createAvatar} from './avatar.js';
 
 const $ = selector=>document.querySelector(selector);
@@ -179,6 +180,11 @@ function modal(title,html) {
   sheet.scrollTop=0;
 }
 const voiceControls=createVoiceControls({api,modal,safe,notify,button,avatar,pref,save,state:()=>state});
+const recorder=createScreenRecorder({api,modal,notify,button,safe,close,onText(text){
+  const command=stripWakeWord(text);
+  if(!command||/^(?:취소|아니|그만|멈춰|stop|cancel|never mind)[.!? ]*$/i.test(command))return notify('화면 요청을 취소했어요.');
+  return submit({route:'handoff',target:'computer',text:command});
+}});
 const sight=createSight({modal,button,notify,avatar,setup:()=>voiceControls.setup(),
   stopReading:()=>avatar.stop(),ask:text=>submit({text},false,undefined,true),
   listen:()=>{focusCaptain();$('#character').click()},
@@ -228,7 +234,7 @@ async function api(endpoint,data={},signal) {
   const cancel=()=>abort.abort();
   if(signal?.aborted)cancel();
   else signal?.addEventListener('abort',cancel,{once:true});
-  const timeout=setTimeout(()=>abort.abort(),['command','vision','calls','operations','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?98000:24000);
+  const timeout=setTimeout(()=>abort.abort(),['command','vision','screen-speech','calls','operations','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?98000:24000);
   try{
     const res=await fetch('/api/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Captain-Agent':'1'},body:JSON.stringify(data),signal:abort.signal});
     if(res.status===401&&endpoint!=='state')connectionLost();
@@ -320,6 +326,7 @@ $('#command').onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!
 let conversation;
 async function submit(request,clear=false,spokenTurn,visual=false){
   if(busy)return;
+  recorder.stop();
   if(spokenTurn===undefined&&talk.active)talk.stop();
   const turn=spokenTurn??voiceTurn;
   const interrupted=()=>turn!==voiceTurn||document.hidden;
@@ -708,6 +715,12 @@ function screenWork(){
 async function controlStatus(){
   const mark=$('#controlStatus');
   if(!mark)return;
+  const local=$('#localSpeech');
+  if(local&&window.isSecureContext&&navigator.mediaDevices?.getUserMedia){
+    api('screen-speech',{op:'status'}).then(({ready})=>{
+      if(local.isConnected&&ready)local.hidden=false;
+    }).catch(()=>{});
+  }
   try{
     const status=await api('control-status');
     if(!mark.isConnected)return;
@@ -723,7 +736,11 @@ function delegate(text='',target='choice'){
   modal(codex?'Codex에게 부탁하기':target==='dot'?'내 Dot에게 부탁하기':'컴퓨터 유즈',
     `${computer?`<p id="controlStatus" role="status">Codex 연결을 확인하고 있어요…</p>
     ${button('controlVoice','음성으로 화면 작업 요청','Mic','primary')}
-    <p>한 번 말하면 Codex가 이 노트북에서 작업해요. 예를 들어 “계산기 열어 줘”라고 말하세요. 전송 전에 “취소”라고 말해도 돼요.</p>
+    <p>“계산기 열어 줘”처럼 한 가지 작업을 말하세요. 전송 전에는 “취소”라고 말해도 돼요. 답장이 늦으면 다시 보내기 전에 노트북의 Codex 대화에서 승인 요청을 확인하세요.</p>
+    <div id="localSpeech" hidden>
+      ${button('localVoice','노트북에서 음성 인식','AudioLines','soft')}
+      <p>기본 인식이 어려울 때 사용하세요. 최대 20초의 음성을 노트북에서 글로 바꾸고, 내용을 확인한 뒤 Codex에 요청합니다.</p>
+    </div>
     <label><input type="checkbox" id="useComputer" checked> 입력한 작업에 컴퓨터 유즈 사용</label>
     <label><input id="passToDot" type="checkbox"> 입력한 요청을 먼저 내 Dot에도 전송</label>`:'<p>요청할 내용을 입력해 주세요.</p>'}
     <textarea id="task" maxlength="1400" aria-label="작업 내용" placeholder="예시) 내 PC에서 이번 주에 수정한 문서 목록을 정리해 줘">${safe(text)}</textarea>
@@ -794,6 +811,11 @@ async function act(el){
   if(action==='computers')return computers.list();
   if(action==='operations')return actions.operations();
   if(action==='screenWork')return screenWork();
+  if(action==='localVoice'){
+    if(busy)return notify('앞선 요청을 기다리고 있어요.');
+    if(!window.isSecureContext)return voiceControls.setup();
+    return recorder.open(locale);
+  }
   if(action==='controlVoice'){
     if(busy)return notify('먼저 보낸 요청을 기다리고 있어요.');
     if(!window.isSecureContext)return voiceControls.setup();

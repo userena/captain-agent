@@ -58,6 +58,19 @@ async function fixture(t){
   return {env,post,runtime};
 }
 
+test('home speech needs HTTPS and never submits a Computer Use task on its own',async t=>{
+  const {env,post}=await fixture(t);
+  const status={op:'status'};
+  const audio={op:'transcribe',lang:'ko-KR',audio:Buffer.alloc(640000).toString('base64')};
+  for(const payload of [status,audio]){
+    assert.equal((await post('screen-speech',payload,{secure:false})).status,403);
+    assert.equal((await post('screen-speech',payload,{peer:'192.168.10.9'})).status,403);
+  }
+  assert.deepEqual(await post('screen-speech',status),{status:200,body:{ready:false}});
+  assert.deepEqual(await post('screen-speech',audio),{status:200,body:{text:''}});
+  assert.deepEqual([env.reviews,env.jobs,env.questions],[[],[],[]]);
+});
+
 test('automatic home HTTP and HTTPS conversations answer without a code or assistant picker',async t=>{
   const {env,post,runtime}=await fixture(t);
   for(const secure of [false,true]){
