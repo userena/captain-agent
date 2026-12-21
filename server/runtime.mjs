@@ -77,7 +77,7 @@ export function createRuntime({
   directory = fileURLToPath(new URL('../.local/', import.meta.url)),
   cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
   chat = createDirectChat({cli}),
-  review = createDesktopReview(), dispatch = enqueue, readTaskReply,
+  review = createDesktopReview(), dispatch = enqueue, readTaskReply, controlStatus:statusProbe,
   voiceProvider=createVoiceProvider(),allowCalls=process.env.CAPTAIN_ALLOW_KR_CALLS==='1',
 } = {}) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -87,7 +87,7 @@ export function createRuntime({
   const preferencesFile = join(directory, 'preferences.json');
   const accessFile = join(directory, 'access.json');
   let prefs = validatePreferences({ ...defaults, ...readJSON(preferencesFile, {}) });
-  const controlStatus=createControlStatus({cli,hasThread:()=>!!prefs.thread});
+  const controlStatus=statusProbe??createControlStatus({cli,hasThread:()=>!!prefs.thread});
   const screenSpeech=createScreenSpeech({directory});
   const desktop=createDesktopRelay({queue:task=>dispatch(cli,prefs.thread,task),read:readTaskReply});
   const calls=createCalls({provider:voiceProvider,enabled:allowCalls,review});
@@ -273,7 +273,7 @@ export function createRuntime({
       if(action==='projectTest')throw new Error('프로젝트 테스트는 운영실에서 실행해 주세요.');
       await requireHome();return computers.run(id,action);
     }};
-    return assistant({ prefs, guard, guest, converse, relay, ops, hosts, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+    return assistant({ prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,

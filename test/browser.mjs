@@ -9,11 +9,18 @@ import {createRuntime} from '../server/runtime.mjs';
 import {handler} from '../server/http.mjs';
 
 const directory=await mkdtemp(join(tmpdir(),'pang-app-test-'));
-const chats=[];
-const env=createRuntime({directory,current:()=>null,chat:async(text,{conversation,frame})=>{
-  chats.push({text,conversation,image:frame?.startsWith('data:image/jpeg;base64,')});
-  return frame?'파란색이 보여요.':'저랑 이야기해요.';
-}});
+const chats=[],screenJobs=[];
+const screenThread='11111111-2222-3333-4444-555555555555';
+await writeFile(join(directory,'preferences.json'),JSON.stringify({thread:screenThread}));
+const env=createRuntime({
+  directory,current:()=>null,cli:'fixture-cli',
+  controlStatus:async()=>({configured:true,computerUse:'enabled'}),
+  dispatch:async(cli,thread,prompt)=>{screenJobs.push({cli,thread,prompt})},
+  chat:async(text,{conversation,frame})=>{
+    chats.push({text,conversation,image:frame?.startsWith('data:image/jpeg;base64,')});
+    return frame?'파란색이 보여요.':'저랑 이야기해요.';
+  },
+});
 const server=createServer(handler(env));
 let browser;
 try {
@@ -182,6 +189,40 @@ try {
   assert.equal(await $('#stage').getAttribute('data-mood'),'idle');
   assert.deepEqual(commands,['첫 번째 시험','두 번째 시험','이어서 시험','기다리는 시험']);
   await page.unroute('**/api/command',delayedReply);
+  // Speak directly to the character. Use the real command handler, intent
+  // parser and desktop relay, with no button or mocked HTTP response.
+  const chatCount=chats.length;
+  const sayToCharacter=async text=>{
+    const [response]=await Promise.all([page.waitForResponse(origin+'/api/command'),speak(text)]);
+    assert.equal(response.status(),200);
+    const request=response.request().postDataJSON();
+    assert.equal(request.text,text);
+    assert.equal(request.route,undefined);
+    const body=await response.json();
+    await page.waitForFunction(reply=>window.spoken===reply,body.reply);
+    await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+    assert.equal(await $('#sheet').isVisible(),false);
+    return body;
+  };
+  await $('#character').tap();
+  const availability=await sayToCharacter('팡팡아 너 컴퓨터 유즈 쓸 수 있어?');
+  assert.equal(availability.type,'answer');
+  assert.match(availability.reply,/컴퓨터 유즈가 켜져 있어요/);
+  assert.equal(availability.receipt,undefined);
+  assert.equal(screenJobs.length,0);
+  const screenCommand='내 노트북에서 계산기 열어서 9 곱하기 6 눌러 줘';
+  const queued=await sayToCharacter(screenCommand);
+  assert.equal(queued.type,'queued');
+  assert.match(queued.receipt,/^[a-f0-9]{32}$/);
+  assert.equal(chats.length,chatCount);
+  assert.equal(screenJobs.length,1);
+  const [screenJob]=screenJobs;
+  assert.equal(screenJob.cli,'fixture-cli');
+  assert.equal(screenJob.thread,screenThread);
+  assert.match(screenJob.prompt,/^\[Computer Use\]/);
+  assert.ok(screenJob.prompt.includes(JSON.stringify({message:screenCommand})));
+  assert.ok(screenJob.prompt.includes(queued.receipt+'.txt'));
+  await speak('그만 들어');
   await $('#character').tap();
   await speak('팡팡이, 컴퓨터 상태 알려 줘');
   await page.waitForFunction(()=>window.spoken?.includes('GiB'));

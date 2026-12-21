@@ -15,13 +15,13 @@ const conversation='c'.repeat(32);
 
 // Exercise the real automatic home handler. No sockets, CLI, UI, camera or
 // user profile are opened. The two transports share the same server handler.
-async function fixture(t){
+async function fixture(t,controlStatus){
   const directory=mkdtempSync(join(tmpdir(),'captain-home-chat-'));
   writeFileSync(join(directory,'preferences.json'),JSON.stringify({thread,dotUrl}));
   const env={profile:'a'.repeat(64),allowed:false,questions:[],reviews:[],jobs:[],reads:[]};
   let handle;
   const runtime=createRuntime({
-    directory,cli:'fixture-cli',current:()=>home,identify:async()=>env.profile,
+    directory,cli:'fixture-cli',current:()=>home,identify:async()=>env.profile,controlStatus,
     voiceProvider:{ready:true,start:async call=>{env.dialed=call;return 'test-call'},status:async()=>({state:'ended',summary:'테스트 업체 답변'})},
     allowCalls:true,
     bind:async options=>{handle=options.handle;return {close(){}}},fetchImpl:assert.fail,
@@ -72,6 +72,77 @@ test('only the active HTTPS home name and its own origin can use the mobile API'
   assert.equal((await read({secure:false})).status,403);
   assert.equal((await read({peer:'192.168.10.9'})).status,403);
   assert.equal((await read({asHost:'captain-ffffffffffff.local:4378'})).status,403);
+});
+
+test('a guest can ask the character about real capability without opening a review or granting any work',async t=>{
+  let status={configured:true,computerUse:'enabled'};
+  const {post,env}=await fixture(t,async()=>status);
+  for(const [text,pattern] of [
+    ['팡팡아 너 컴퓨터 유즈 쓸 수 있어?',/컴퓨터 유즈가 켜져/],
+    ['컴퓨터 유즈 할 수 있어?',/컴퓨터 유즈가 켜져/],
+    ['내 컴퓨터 제어 가능해?',/컴퓨터 유즈가 켜져/],
+    ['내 노트북 화면 보여?',/지금 화면을 보고 있지는/],
+    ['컴퓨터유즈 사용해줘',/말씀해/],
+    ['왜 컴퓨터 유즈 못 쓴다고 하는 거야?',/컴퓨터 유즈가 켜져/],
+    ['Can you use Computer Use?',/Computer Use is enabled/],
+    ['Can you control my laptop?',/Computer Use is enabled/],
+  ]){
+    const {body}=await post('command',{conversation,text});
+    assert.equal(body.type,'answer',text);
+    assert.match(body.reply,pattern,text);
+    assert.equal(body.receipt,undefined);
+  }
+  for(const [newStatus,expected] of [
+    [{configured:false,computerUse:'unknown'},/연결해/],
+    [{configured:true,computerUse:'disabled'},/꺼져/],
+    [{configured:true,computerUse:'unknown'},/확인하지 못했/],
+  ]){
+    status=newStatus;
+    const {body}=await post('command',{route:'handoff',target:'computer',text:'컴퓨터 유즈 지금 돼?'});
+    assert.match(body.reply,expected);
+  }
+  assert.deepEqual([env.questions,env.reviews,env.jobs],[[],[],[]]);
+});
+
+test('implicit UI actions from the character keep exact text and the same guest review boundary',async t=>{
+  const {post,env}=await fixture(t,async()=>({configured:true,computerUse:'enabled'}));
+  const tasks=[
+    '내 노트북에서 계산기 열어서 9 곱하기 6 눌러 줘',
+    '내 PC에서 계산기 열어서 7 더하기 8 해줘',
+    '내 컴퓨터 화면 좀 봐줘',
+    '내 노트북에서 컴퓨터 유즈로 계산기 열어 줘',
+    '크롬 열고 구글에서 날씨 검색해 줘',
+    '컴퓨터에서 메모장을 열고 안녕하세요라고 입력해줘',
+    'Open a new Windows Calculator. Press 9 times 6 then equals. Tell me the result.',
+  ];
+  for(const text of tasks){
+    const before=env.jobs.length;
+    env.allowed=false;
+    assert.equal((await post('command',{text,conversation})).status,400,text);
+    assert.equal(env.jobs.length,before);
+    env.allowed=true;
+    const result=await post('command',{text,conversation});
+    assert.equal(result.body.type,'queued',text);
+    assert.equal(env.jobs.length,before+1);
+    assert.equal(env.reviews.at(-1).target,'computer');
+    assert.equal(env.reviews.at(-1).text,text);
+    assert.ok(env.jobs.at(-1).prompt.includes(JSON.stringify({message:text})));
+  }
+  assert.equal(env.questions.length,0);
+  const joined=await post('command',{text:'팡팡아 컴퓨터유즈로계산기열어줘',conversation});
+  assert.equal(joined.body.type,'queued');
+  assert.equal(env.reviews.at(-1).text,'계산기열어줘');
+});
+
+test('negative commands, usage questions and quoted examples never control the screen',async t=>{
+  const {post,env}=await fixture(t);
+  env.allowed=true;
+  for(const text of ['컴퓨터 유즈로 계산기 열지 마','컴퓨터 유즈 쓰지 마','컴퓨터 유즈 사용법 알려줘',
+    '“컴퓨터 유즈로 계산기 열어 줘”라고 말하면 뭐가 돼?', '계산기 역사 알려줘',
+    'Do not open Chrome','How do I use Computer Use?']){
+    assert.equal((await post('command',{text,conversation})).body.type,'answer',text);
+  }
+  assert.deepEqual([env.jobs,env.reviews],[[],[]]);
 });
 
 test('home speech needs HTTPS and never submits a Computer Use task on its own',async t=>{
