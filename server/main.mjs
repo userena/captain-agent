@@ -25,11 +25,8 @@ try {
   async function tick() {
     if (maintaining) return;
     maintaining = true;
-    try {
-      const {trusted,url} = runtime.wifiStatus();
-      if (trusted && !url) await runtime.resumeWifi();
-      await runtime.maintain();
-    } catch { console.warn('저장 공간 자동 점검을 나중에 다시 시도합니다.'); }
+    try { await runtime.maintain(); }
+    catch { console.warn('저장 공간 자동 점검을 나중에 다시 시도합니다.'); }
     finally { maintaining = false; }
   }
   const maintenance = setInterval(tick, 15*60*1000);

@@ -9,12 +9,15 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+set "needs_install="
+if not exist "node_modules\web-push\package.json" set "needs_install=1"
+if not exist "node_modules\dns-packet\package.json" set "needs_install=1"
 if /i "%~1"=="--startup" (
-  if not exist "node_modules\web-push\package.json" exit /b 1
+  if defined needs_install exit /b 1
   node server/main.mjs
   exit /b
 )
-if not exist "node_modules\web-push\package.json" (
+if defined needs_install (
   call npm.cmd ci --omit=dev --ignore-scripts --no-fund --no-audit
   if errorlevel 1 (
     pause

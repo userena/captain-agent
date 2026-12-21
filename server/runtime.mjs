@@ -9,7 +9,7 @@ import {createScreenSpeech} from './screen-speech.mjs';
 import {createRoutines} from './routines.mjs';
 import {routineHandlers,selfCheck} from './routine-handlers.mjs';
 import {createOpsStatus} from './ops-status.mjs';
-import { randomUUID,X509Certificate } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import {createComputers} from './home-computers.mjs';
 import {createOperations} from './operations.mjs';
 import {createDockerOps} from './docker-ops.mjs';
@@ -19,7 +19,7 @@ import {createReleaseCheck} from './release-check.mjs';
 import {createCalls} from './calls.mjs';
 import {createVoiceProvider} from './retell.mjs';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { join } from 'node:path';
@@ -124,6 +124,7 @@ export function createRuntime({
   const access = createAccess({ saved: sessions, save });
   let active = null;
   let opening = false;
+  let wifiTimer, checkingWifi = false;
   let epoch = 0;
   const mobileVoice=createMobileVoice({
     directory,bind,verify:binding=>verifyHome(true,binding),
@@ -134,16 +135,16 @@ export function createRuntime({
   });
 
   const computers=createComputers({directory,readJSON,writeJSON,credentials(){
-    const url=mobileVoice.url();
-    if(!url||!active||url===active.url)throw new Error('노트북에서 모바일 음성용 HTTPS 연결을 켜 주세요.');
-    const ca=new X509Certificate(readFileSync(join(directory,'mobile-voice','Captain-Agent-Voice.cer'))).toString();
-    return {url,ca};
+    const live=mobileVoice.connection();
+    if(!live||!active||live.url===active.url)throw new Error('노트북에서 모바일 음성용 HTTPS 연결을 켜 주세요.');
+    return live;
   }});
   const operations=createOperations({computers,review,release:createReleaseCheck(),
     docker:createDockerOps({directory,readJSON}),
     cloud:createCloudOps({directory,readJSON,getProfile:()=>prefs.profile}),
     ci:createCiOps({directory,readJSON,fetchImpl})});
-  function close() {
+  // A lost adapter retires all live access, but keeps the saved home watcher.
+  function disconnect() {
     computers.reset();
     epoch++;
     access.cancelCode();
@@ -152,10 +153,15 @@ export function createRuntime({
     active = null;
     mobileVoice.close();
     if (!previous) return;
-    clearInterval(previous.timer);
     previous.cancel.abort();
     previous.server.close();
     previous.server.closeAllConnections?.();
+  }
+
+  function close() {
+    clearInterval(wifiTimer);
+    wifiTimer = undefined;
+    disconnect();
   }
 
   function stopWifi() {
@@ -179,7 +185,8 @@ export function createRuntime({
     let ok = false;
     try {
       if (matches(current(), binding.network)) {
-        if (!fresh && Date.now() - binding.checked < 10000) return true;
+        const age = Date.now() - binding.checked;
+        if (!fresh && age >= 0 && age < 10000) return true;
         // Overlapping pair and command requests share one running Windows query.
         // After it settles the next command always launches a fresh query.
         binding.probe ??= Promise.resolve(identify(binding.network))
@@ -190,8 +197,38 @@ export function createRuntime({
     } catch { /* Losing access to the adapter is a disconnect. */ }
     if (active !== binding) return false;
     if (ok) binding.checked = Date.now();
-    else close();
+    else disconnect();
     return ok;
+  }
+
+  // One watcher covers startup, Windows sleep/roaming and loss of HTTPS alone.
+  // Always check the adapter. The normal cache limits idle profile probes to
+  // about one per 14 seconds. Reopening either listener needs a fresh identity.
+  function watchWifi() {
+    if (wifiTimer || !trusted) return;
+    const marker = join(directory, 'mobile-voice', 'wifi.sha256');
+    wifiTimer = setInterval(async () => {
+      if (!wifiTimer || !trusted || opening || checkingWifi) return;
+      checkingWifi = true;
+      try {
+        const binding = active;
+        if (!binding) {
+          await resumeWifi();
+          return;
+        }
+        const restoreVoice = mobileVoice.nameOffline() || (!mobileVoice.url() && existsSync(marker));
+        const ok = await verifyHome(restoreVoice, binding);
+        // A new DHCP lease can be verified on this tick, once the old
+        // sockets have been retired. Don't spin on a failed profile lookup.
+        if (!ok && wifiTimer && !active && !opening) {
+          const next = current();
+          if (next && !matches(next, binding.network)) await resumeWifi();
+        }
+        if (ok && restoreVoice && active === binding) await mobileVoice.restore();
+      } catch { /* A later check can retry without trusting a new network. */ }
+      finally { checkingWifi = false; }
+    }, 7000);
+    wifiTimer.unref();
   }
 
   // Also guard requests from the PC. Never send hub credentials to an address
@@ -302,8 +339,7 @@ export function createRuntime({
         active = binding;
         binding.handle = handle;
         binding.server = server;
-        binding.timer = setInterval(() => verifyHome(true, binding), 15000);
-        binding.timer.unref();
+        watchWifi();
         await mobileVoice.restore();
         if (active !== binding) throw new Error(homeError);
       }
@@ -326,6 +362,7 @@ export function createRuntime({
 
   async function resumeWifi() {
     if (trusted) {
+      watchWifi();
       try { await activate(false); }
       catch { /* Local controls remain available when the saved home is unavailable. */ }
     }

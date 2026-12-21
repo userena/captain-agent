@@ -39,11 +39,11 @@ async function fixture(t){
     rmdirSync(directory);
   });
   await runtime.openWifi({auto:true});
-  async function post(path,data,{peer=tablet,secure=true}={}){
-    const localPort=secure?4378:4377,host=home.address+':'+localPort;
+  async function post(path,data,{peer=tablet,secure=true,asHost,origin}={}){
+    const localPort=secure?4378:4377,host=asHost??home.address+':'+localPort;
     const req={
       method:'POST',url:'/api/'+path,socket:{localPort,remoteAddress:peer,encrypted:secure},
-      headers:{host,origin:(secure?'https://':'http://')+host,'content-type':'application/json','x-captain-agent':'1'},
+      headers:{host,origin:origin??(secure?'https://':'http://')+host,'content-type':'application/json','x-captain-agent':'1'},
       async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify(data))},
     };
     const result={};
@@ -57,6 +57,22 @@ async function fixture(t){
   }
   return {env,post,runtime};
 }
+
+test('only the active HTTPS home name and its own origin can use the mobile API',async t=>{
+  const {runtime,post}=await fixture(t);
+  const asHost='captain-123456789abc.local:4378';
+  const read=options=>post('state',{},{asHost,...options});
+  assert.equal((await read()).status,403);
+  runtime.mobileVoice.authority=()=>asHost;
+  const state=await read();
+  assert.equal(state.status,200);
+  assert.equal(state.body.auto,true);
+  assert.equal(state.body.owner,false);
+  assert.equal((await read({origin:'https://'+home.address+':4378'})).status,403);
+  assert.equal((await read({secure:false})).status,403);
+  assert.equal((await read({peer:'192.168.10.9'})).status,403);
+  assert.equal((await read({asHost:'captain-ffffffffffff.local:4378'})).status,403);
+});
 
 test('home speech needs HTTPS and never submits a Computer Use task on its own',async t=>{
   const {env,post}=await fixture(t);

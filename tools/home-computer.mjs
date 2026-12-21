@@ -24,7 +24,9 @@ function connection(config){
     const {id,secret,url,ca}=config;
     if(Object.keys(config).length!==4||!jobId(id)||typeof secret!=='string'||!/^[0-9a-f]{64}$/.test(secret))throw 0;
     const home=new URL(url);
-    if(!isIPv4(home.hostname)||!/^(10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(home.hostname)||
+    const numeric=isIPv4(home.hostname)&&/^(10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(home.hostname);
+    const named=home.port==='4378'&&/^captain-[0-9a-f]{12}\.local$/.test(home.hostname);
+    if(!(numeric||named)||
        !['4377','4378'].includes(home.port)||home.protocol!=='https:'||![home.origin,home.origin+'/'].includes(url))throw 0;
     if(typeof ca!=='string'||!/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+\n-----END CERTIFICATE-----$/.test(ca.trim()))throw 0;
     const cert=new X509Certificate(ca);

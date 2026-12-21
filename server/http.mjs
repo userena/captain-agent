@@ -86,7 +86,8 @@ export function handler({network, verifyHome, access, getService, monitor, routi
     const fail = (code, error) => reply(code,{error});
     const address = req.socket.remoteAddress;
     const secure = !!req.socket.encrypted;
-    const authority = host + ':' + req.socket.localPort;
+    const alias = !owner && secure && req.socket.localPort===4378 && mobileVoice?.authority?.();
+    const authority = alias && req.headers.host===alias ? alias : host + ':' + req.socket.localPort;
     const origin = (secure ? 'https://' : 'http://') + authority;
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
@@ -228,7 +229,7 @@ export function handler({network, verifyHome, access, getService, monitor, routi
       switch (path) {
         case '/api/mobile-voice':
           if(!owner || data.op!=='setup' || !mobileVoice)return fail(403,'노트북에서만 설정할 수 있어요.');
-          return reply(200,await mobileVoice.setup());
+          return reply(200,await mobileVoice.setup({preferName:true}));
         case '/api/screen-speech': {
           if(!screenSpeech)return reply(200,{ready:false});
           const controller=new AbortController();

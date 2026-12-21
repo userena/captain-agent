@@ -6,6 +6,10 @@ Captain Agent에서 직접 작성한 코드는 [MIT 라이선스](LICENSE)를 �
 
 [OpenAI Codex CLI](https://github.com/openai/codex)는 [Apache License 2.0](https://github.com/openai/codex/blob/main/LICENSE)으로 공개된 도구입니다. Captain Agent는 사용자가 설치한 CLI를 호출하며 바이너리를 재배포하지 않습니다. ChatGPT, Dot 및 Computer Use 서비스에는 각 서비스의 약관과 사용량 제한이 적용됩니다.
 
+## 집 Wi-Fi 주소
+
+등록한 집에서 노트북의 로컬 이름을 알릴 때 [dns-packet 5.6.1](https://github.com/mafintosh/dns-packet)과 [@leichtgewicht/ip-codec 2.0.5](https://github.com/martinheidegger/ip-codec)를 사용합니다. 두 패키지 모두 MIT 라이선스이며 npm 설치본의 각 패키지에 원문이 포함됩니다.
+
 ## 노트북 음성 인식
 
 [선택 설치](GUIDE.ko.md#노트북에서-음성-인식하기) 시 아래 구성 요소를 사용합니다. Python 패키지와 모델 파일은 저장소와 배포용 ZIP에 포함하지 않습니다.

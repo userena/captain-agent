@@ -40,7 +40,7 @@ const close=()=>sheet.close();
 const field=(name,label,value='',attrs='')=>`<label>${label}<input name="${name}" value="${safe(value)}" ${attrs}></label>`;
 const pref=(key,fallback)=>{try{return JSON.parse(localStorage.getItem('pang.'+key))??fallback}catch{return fallback}};
 const save=(key,value)=>{try{localStorage.setItem('pang.'+key,JSON.stringify(value))}catch{}};
-let state, busy=false, voice=pref('voice',true), history=pref('history',[]), timer, refreshId=0, avatarLoaded=false;
+let state, busy=false, voice=pref('voice',true), history=pref('history',[]), timer, avatarLoaded=false;
 function notify(text) {
   if(sheet.open){$('#sheetError').textContent=text;$('#sheetError').hidden=false;return;}
   clearTimeout(timer);
@@ -208,11 +208,28 @@ function cameraAction(text,typed=false){
   }
   return true;
 }
-// A lost session can only retry the state read. Never replay commands.
-let reconnectTimer, retryDelay=1000;
-function connectionLost(){
+// Only the state read may be retried. Never replay a command or a recording.
+let reconnectTimer, retryDelay=1000, stateCheck;
+function scheduleRead(delay){
+  if(document.hidden||reconnectTimer)return;
+  reconnectTimer=setTimeout(()=>{
+    reconnectTimer=undefined;
+    if(!document.hidden)refresh(true);
+  },delay);
+}
+function cancelRead(){
+  stateCheck?.controller.abort();
+  stateCheck=undefined;
+}
+function connectionLost(error){
+  const local=location.hostname==='127.0.0.1';
+  $('#offline-note').textContent=error.status===401?'노트북 연결이 만료됐거나 자동 연결이 꺼졌어요. 노트북의 집 Wi-Fi 자동 연결 설정을 확인하세요.':
+    error.status===403?'노트북이 현재 연결을 허용하지 않았어요. '+error.message:
+    error.status===429?'요청이 많아 잠시 후에 다시 연결할게요.':error.message;
+  $('#offline-help').textContent=local?'이 PC에서 Captain Agent가 실행 중인지 확인하세요.':
+    '노트북이 켜져 있는지 확인하세요. 주소가 바뀌었다면 노트북의 설정 → 폰 · iPad 마이크에서 새 음성 주소를 여세요.';
   if(!offline.open){
-    ++refreshId;
+    cancelRead();
     sight.stop();companion.stop(false);clearCalendarAlert();
     talk.stop();speech.cancel();avatar.stop();
     waitingForPC.length=0;
@@ -221,30 +238,42 @@ function connectionLost(){
     state=undefined;
     offline.showModal();
   }
-  clearTimeout(reconnectTimer);
-  reconnectTimer=setTimeout(()=>{if(!document.hidden&&offline.open)refresh(true)},retryDelay);
+  scheduleRead(error.status===429?30000:retryDelay);
   retryDelay=Math.min(30000,retryDelay*2);
 }
 offline.addEventListener('cancel',e=>e.preventDefault());
 $('#reconnect').onclick=()=>refresh();
-window.addEventListener('online',()=>{if(offline.open)refresh(true)});
 async function api(endpoint,data={},signal) {
   if(endpoint==='calendar'&&state?.paired===false)return deviceCalendar(data);
+  const session=state, payload=JSON.stringify(data);
   const abort=new AbortController();
   const cancel=()=>abort.abort();
   if(signal?.aborted)cancel();
   else signal?.addEventListener('abort',cancel,{once:true});
   const timeout=setTimeout(()=>abort.abort(),['command','vision','screen-speech','calls','operations','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?98000:24000);
   try{
-    const res=await fetch('/api/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Captain-Agent':'1'},body:JSON.stringify(data),signal:abort.signal});
-    if(res.status===401&&endpoint!=='state')connectionLost();
+    const res=await fetch('/api/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Captain-Agent':'1'},body:payload,signal:abort.signal});
+    if(!res.ok){
+      const body=await res.json().catch(()=>null);
+      const error=Object.assign(new Error(body?.error||'노트북이 요청을 처리하지 못했어요. HTTP '+res.status),{status:res.status});
+      // A late 401 from before a successful refresh must not close the new session.
+      if(res.status===401&&endpoint!=='state'&&session===state&&!signal?.aborted)connectionLost(error);
+      throw error;
+    }
     const body=await res.json();
-    if(!res.ok)throw Object.assign(new Error(body.error),{status:res.status});
+    if(endpoint==='state'&&!Array.isArray(body?.devices))throw new SyntaxError();
     return body;
   } catch(e){
-    if(signal?.aborted)throw new DOMException('카메라를 껐어요.','AbortError');
-    if(e.name==='AbortError')throw new Error('응답이 늦어지고 있어요. 다시 실행하기 전에 기기 상태를 확인해 주세요.');
-    if(e instanceof TypeError)throw new Error('PC의 Captain Agent 서버와 Wi-Fi 연결을 확인해 주세요.');
+    if(signal?.aborted)throw new DOMException('요청을 취소했어요.','AbortError');
+    if(e.name==='AbortError'||e instanceof TypeError||e instanceof SyntaxError){
+      // Background probes also run after render. Never let one start a refresh loop.
+      if(session===state&&(endpoint==='command'||endpoint==='vision'||endpoint==='screen-speech'&&data.op==='transcribe'))scheduleRead(500);
+      const problem=e.name==='AbortError'?'노트북 응답이 늦어지고 있어요.':
+        e instanceof SyntaxError?'노트북 응답을 읽지 못했어요.':'노트북의 응답을 받지 못했어요.';
+      const action=endpoint==='command'?' 실행 여부를 알 수 없어요. 다시 보내기 전에 노트북을 확인하세요.':
+        endpoint==='screen-speech'?' 음성 명령은 전송하지 않았어요.':'';
+      throw Object.assign(new Error(problem+action),{transport:true});
+    }
     throw e;
   } finally {clearTimeout(timeout);signal?.removeEventListener('abort',cancel)}
 }
@@ -266,11 +295,19 @@ function render(){
     return `<button data-do="${id?'device:'+index:'add:'+kind}" class="device">${icon}<div><strong>${safe(name||titles[kind])}</strong><small class="${online?'live':''}">${status}</small></div>${svg(id?'ChevronRight':'Plus')}</button>`;
   }).join('');
 }
-async function refresh(quiet=false) {
-  const token=++refreshId;
+function refresh(quiet=false) {
+  if(quiet&&stateCheck)return stateCheck.promise;
+  cancelRead();
+  clearTimeout(reconnectTimer);
+  reconnectTimer=undefined;
+  const check=stateCheck={controller:new AbortController()};
+  check.promise=readState(quiet,check.controller.signal).finally(()=>{if(check===stateCheck)stateCheck=undefined});
+  return check.promise;
+}
+async function readState(quiet,signal) {
   try {
-    const fresh=await api('state');
-    if(token!==refreshId)return;
+    const fresh=await api('state',{},signal);
+    if(signal.aborted)return;
     if(fresh.paired!==state?.paired)clearCalendarAlert();
     if(fresh.paired===false){
       if(state&&state.paired!==false){
@@ -281,7 +318,7 @@ async function refresh(quiet=false) {
     }
     state=fresh;
     const recovering=offline.open;
-    clearTimeout(reconnectTimer);retryDelay=1000;
+    retryDelay=1000;
     if(recovering)offline.close();
     if(!avatarLoaded)void checkCalendar();
     render();
@@ -290,11 +327,14 @@ async function refresh(quiet=false) {
       avatarLoaded=true;
       avatar.load(pref('classic',false)?'/api/avatar-classic':'/api/avatar').catch(()=>{avatarLoaded=false;reveal();notify('설정에서 Dot 이미지를 선택해 주세요.')});
     }
+    return true;
   }catch(e){
-    if(token!==refreshId)return;
+    if(signal.aborted)return;
     $('#connection span').textContent='다시 연결';
     $('#connection').classList.add('off');
-    if(!state||e.status===401||e.status===403)connectionLost();
+    // A suspended mobile tab can lose just the first request on wake.
+    if(state&&e.transport&&retryDelay===1000){scheduleRead(retryDelay);retryDelay*=2}
+    else if(!state||e.transport||e.status===401||e.status===403)connectionLost(e);
     else if(!quiet&&!offline.open)notify(e.message);
   }
 }
@@ -439,7 +479,6 @@ async function checkCall(){
   finally{checkingCall=false}
 }
 setInterval(checkCall,8000);
-document.addEventListener('visibilitychange',checkCall);
 function localAction(text){
   if(concierge(text))return true;
   if(state?.paired===false){
@@ -510,7 +549,6 @@ async function checkCalendar(){
   finally{dueRequest=false}
 }
 setInterval(checkCalendar,30000);
-document.addEventListener('visibilitychange',()=>document.hidden?clearCalendarAlert():checkCalendar());
 function view(studio){
   document.body.classList.toggle('studio',studio);
   $('#view').innerHTML=svg(studio?'MonitorSmartphone':'Sparkles');
@@ -908,10 +946,19 @@ document.addEventListener('click',e=>{
   const button=e.target.closest('button[data-do]');
   if(button)act(button).catch(err=>notify(err.message));
 });
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){talk.stop();speech.cancel();avatar.stop()}
-  else {refresh(true);checkReplies()}
-});
+function suspend(){
+  cancelRead();
+  clearCalendarAlert();
+  talk.stop();speech.cancel();avatar.stop();
+}
+async function resume(){
+  if(document.hidden||!await refresh(true)||document.hidden)return;
+  checkReplies();checkCall();checkCalendar();
+}
+document.addEventListener('visibilitychange',()=>document.hidden?suspend():resume());
+window.addEventListener('pagehide',suspend);
+window.addEventListener('pageshow',event=>{if(event.persisted)resume()});
+window.addEventListener('online',resume);
 function openShortcut(){
   if(location.hash==='#pair'){window.history.replaceState(null,'',location.pathname+location.search);return}
   if(!state)return;

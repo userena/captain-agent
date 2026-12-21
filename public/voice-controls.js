@@ -45,10 +45,11 @@ export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,sa
   function setup(){
     const local=state()?.owner;
     const link=state()?.voiceUrl;
-    const valid=link&&new URL(link).protocol==='https:'&&new URL(link).hostname===location.hostname;
+    const valid=link&&new URL(link).protocol==='https:'&&(new URL(link).hostname===location.hostname||
+      /^https:\/\/captain-[a-f0-9]{12}\.local:4378\/$/.test(link));
     modal('폰 · iPad 마이크',local?`
       <p>기존 Wi-Fi 연결을 유지하면서 모바일 음성용 HTTPS 주소를 열어요. 이 PC에 연결한 집 Wi-Fi에서만 사용할 수 있어요.</p>
-      <p>첫 연결은 휴대폰에서 인증서 이름과 지문을 확인한 뒤 직접 신뢰해 주세요. 신뢰 설정은 해당 기기 전체에 적용돼요.</p>
+      <p>첫 연결이나 이전 IP 주소의 인증서를 교체할 때는 휴대폰에서 인증서 이름과 지문을 확인한 뒤 직접 신뢰해 주세요. 신뢰 설정은 해당 기기 전체에 적용돼요.</p>
       <button class="primary" id="prepareMobile">음성 연결 QR 표시</button>`:`
       <p>${window.isSecureContext?'기기의 마이크와 음성 인식 권한을 확인하세요. iPhone·iPad에서는 Safari에서 열고 Siri를 켜 주세요.':'일반 HTTP 주소에서는 마이크를 시작할 수 없어요. 노트북에서 설정 → 폰 · iPad 마이크를 여세요.'}</p>
       ${window.isSecureContext?'':'<p>처음 연결할 때만 노트북의 인증서 QR과 지문을 확인해 주세요. 음성용 주소를 Safari에서 열고 홈 화면에 추가하세요.</p>'}
@@ -77,6 +78,8 @@ export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,sa
           <section class="voiceCard"><strong>3. 팡팡이 열기</strong>
             <img class="qr" src="${safe(result.qr)}" alt="팡팡이 HTTPS 주소 QR">
             <code class="fingerprint">${safe(result.url)}</code>
+            ${result.url.includes('.local:')?'<p>이 이름으로 홈 화면에 추가하세요. 노트북의 IP 주소가 바뀌어도 같은 집 Wi-Fi에서 사용할 수 있어요.</p>':''}
+            ${result.direct?`<p>공유기에서 이름을 찾지 못하면 이번 연결에 한해 아래 주소를 사용하세요.</p><code class="fingerprint">${safe(result.direct)}</code>`:''}
             <p>두 번째 QR로 열고 인증서 경고가 없는지 확인하세요. 홈 화면에 추가한 뒤 팡팡이를 누르고 마이크와 음성 인식을 허용하세요.</p>
           </section>
           <p>이미 설치했다면 3번부터 시작하세요. 만료된 다운로드 QR은 새로 발급할 수 있어요.</p>

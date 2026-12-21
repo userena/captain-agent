@@ -129,6 +129,62 @@ test('a partial installation is never regenerated during startup',async t=>{
   assert.equal(voice.url(),'');
 });
 
+test('changing a lease preserves the named HTTPS origin, key and trust anchor on the same home only',async t=>{
+  const {env,home,folder,voice,options}=fixture(t);
+  const old=await voice.setup();
+  const legacy=readFileSync(join(folder,name));
+  voice.close();
+  const lease=last=>({...home,network:{...home.network,address:'192.168.8.'+last},url:'http://192.168.8.'+last+':4377/'});
+  env.binding=lease(21);
+  const ads=[];
+  const portable=createMobileVoice({...options,advertise:async args=>{
+    const ad={...args,closed:false,close(){this.closed=true}};
+    ads.push(ad);
+    return ad;
+  }});
+  t.after(()=>portable.close());
+  await portable.restore();
+  assert.equal(portable.url(),'');
+  assert.equal(existsSync(join(folder,'named')),false);
+  const next=await portable.setup({preferName:true});
+  assert.notEqual(old.fingerprint,next.fingerprint);
+  assert.deepEqual(readFileSync(join(folder,name)),legacy);
+  assert.match(next.url,/^https:\/\/captain-[a-f0-9]{12}\.local:4378\/$/);
+  assert.equal(portable.authority(),new URL(next.url).host);
+  assert.equal(next.direct,'https://192.168.8.21:4378/');
+  assert.equal(new X509Certificate(portable.connection().ca).fingerprint256,next.fingerprint);
+  const key=env.servers.at(-1).tls.key;
+  const leaf=new X509Certificate(env.servers.at(-1).tls.cert);
+  assert.ok(leaf.checkHost(new URL(next.url).hostname));
+  assert.ok(leaf.checkIP('192.168.8.21'));
+  assert.equal(leaf.checkIP('192.168.8.22'),undefined);
+  assert.equal(ads[0].active(),true);
+  ads[0].close();
+  assert.equal(portable.nameOffline(),true);
+  assert.equal(portable.url(),next.direct);
+  const count=env.servers.length;
+  await portable.restore();
+  assert.equal(env.servers.length,count);
+  assert.equal(portable.url(),next.url);
+  portable.close();
+  assert.equal(ads[1].active(),false);
+  assert.equal(ads[1].closed,true);
+  env.binding=lease(22);
+  await portable.restore();
+  assert.equal(portable.url(),next.url);
+  assert.equal(ads.at(-1).network.address,'192.168.8.22');
+  assert.deepEqual(env.servers.at(-1).tls.key,key);
+  const last=await portable.setup();
+  assert.equal(last.direct,undefined);
+  assert.equal(last.fingerprint,next.fingerprint);
+  portable.close();
+  env.binding={...lease(22),identity:'f'.repeat(64)};
+  await portable.restore();
+  assert.equal(portable.url(),'');
+  await assert.rejects(portable.setup({preferName:true}),/Wi-Fi/);
+  assert.equal(ads.length,3);
+});
+
 test('closing the home while authorization is pending cancels setup before issuance',async t=>{
   const {folder,options}=fixture(t);
   const gate=Promise.withResolvers();

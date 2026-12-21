@@ -495,6 +495,7 @@ try {
   await page.route('**/api/state',r=>++attempts===1?disconnected(r):r.fallback());
   await page.reload();
   await $('#offline').waitFor();
+  assert.match(await $('#offline-note').textContent(),/자동 연결/);
   await $('#offline').waitFor({state:'hidden'});
   assert.ok(attempts>=2);
   await reveal();
@@ -508,6 +509,54 @@ try {
   assert.equal(pairRequests,0);
   assert.equal(await $('#connection span').textContent(),'PC 연결됨');
   assert.equal(await $('#pair, #pairForm, [autocomplete="one-time-code"]').count(),0);
+
+  // A page restored from the mobile back/forward cache can lose the first
+  // fetch and receive several foreground events in the same turn.
+  const wake=()=>page.evaluate(()=>{
+    window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+    window.dispatchEvent(new Event('online'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const prior=attempts;
+  await page.route('**/api/state',r=>r.abort('connectionreset'),{times:1});
+  await wake();
+  await $('#connection.off').waitFor({state:'attached'});
+  assert.equal(await $('#offline').isVisible(),false);
+  await $('#connection.off').waitFor({state:'detached'});
+  assert.equal(attempts,prior+1);
+
+  // Losing a command response leaves its execution uncertain. Probe state,
+  // never replay the command and never blame a refused action on Wi-Fi.
+  async function submitTest(){
+    await $('#input').fill('계산기 열어 줘');
+    await click('전송');
+  }
+  await page.route('**/api/command',r=>{sent++;return r.abort('connectionreset')},{times:1});
+  const recovered=page.waitForResponse('**/api/state');
+  await submitTest();
+  await recovered;
+  assert.match(await $('#answer').textContent(),/실행 여부/);
+  assert.equal(sent,2);
+  await page.route('**/api/command',r=>{sent++;return r.fulfill({status:403,json:{error:'이 작업은 허용되지 않아요.'}})},{times:1});
+  await submitTest();
+  await page.waitForFunction(()=>document.querySelector('#answer').textContent==='이 작업은 허용되지 않아요.');
+  assert.equal(await $('#offline').isVisible(),false);
+
+  // A delayed response must not disconnect a newer, successful session.
+  let release;
+  const waiting=new Promise(resolve=>{release=resolve});
+  await page.route('**/api/command',async r=>{sent++;await waiting;return disconnected(r)},{times:1});
+  const started=page.waitForRequest('**/api/command');
+  await submitTest();
+  await started;
+  await page.route('**/api/state',r=>r.fulfill({json:{owner:false,paired:false,auto:true,devices:[]}}),{times:1});
+  await wake();
+  await page.waitForFunction(()=>document.querySelector('#count').textContent==='0');
+  release();
+  await page.waitForFunction(()=>!document.querySelector('#send').disabled);
+  assert.equal(await $('#offline').isVisible(),false);
+  assert.equal(sent,4);
+  assert.equal(pairRequests,0);
   assert.deepEqual(errors,[]);
   console.log('10 viewports, active sprite, storage, Korean speech doubles, Windows status, history, Dot draft, configuration and removal passed.');
 }finally{

@@ -25,11 +25,12 @@ function opensslPath() {
   return path;
 }
 
-function verify(bundle, address) {
+export const homeNamePattern = /^captain-[a-f0-9]{12}\.local$/;
+function verify(bundle, address, name) {
   const root = new X509Certificate(bundle.root);
   const cert = new X509Certificate(bundle.cert);
   if (!root.ca || !/^CN=(?:Captain Agent|Pangpang) Voice Root [a-f0-9]{10}$/.test(root.subject) || !root.verify(root.publicKey) ||
-      cert.ca || !cert.verify(root.publicKey) || cert.subjectAltName !== 'IP Address:' + address ||
+      cert.ca || !cert.verify(root.publicKey) || cert.subjectAltName !== 'IP Address:' + address + (name?', DNS:'+name:'') ||
       !cert.checkPrivateKey(createPrivateKey(bundle.key)) || Date.parse(cert.validTo) <= Date.now()) {
     throw new Error('인증서의 주소 또는 유효 기간을 확인해 주세요. 기존 파일을 바꾸지 않았어요.');
   }
@@ -38,7 +39,8 @@ function verify(bundle, address) {
 
 // Only encrypted private keys are staged. The temporary password is supplied on
 // stdin, never in process arguments. No issuer key is retained after signing.
-export function issueBundle(address) {
+export function issueBundle(address, name = '') {
+  if (typeof name !== 'string' || (name && !homeNamePattern.test(name))) throw new Error('음성 연결 이름을 확인해 주세요.');
   if (!['255.0.0.0','255.240.0.0','255.255.0.0'].some(netmask => isNeighbor(address,{address,netmask}))) {
     throw new Error('집 Wi-Fi의 IPv4 주소를 확인해 주세요.');
   }
@@ -64,15 +66,15 @@ export function issueBundle(address) {
     const ca = sign(['-key','issuer.enc','-subj','/CN=Captain Agent Voice Root ' + randomBytes(5).toString('hex'),
       '-days','366','-addext','basicConstraints=critical,CA:TRUE,pathlen:0',
       '-addext','keyUsage=critical,keyCertSign',
-      '-addext','nameConstraints=critical,permitted;IP:' + address + '/255.255.255.255']);
+      '-addext','nameConstraints=critical,permitted;IP:' + address + '/255.255.255.255'+(name?',permitted;DNS:'+name:'')]);
     writeFileSync(join(cwd,'root.pem'), ca, { flag: 'wx' });
     const cert = sign(['-key','server.enc','-CA','root.pem','-CAkey','issuer.enc',
       '-subj','/CN=Captain Agent Voice','-days','365','-addext','basicConstraints=critical,CA:FALSE',
       '-addext','keyUsage=critical,digitalSignature','-addext','extendedKeyUsage=serverAuth',
-      '-addext','subjectAltName=IP:' + address]);
+      '-addext','subjectAltName=IP:' + address+(name?',DNS:'+name:'')]);
     const leaf = createPrivateKey({key:encrypted, type:'pkcs8', format:'der', passphrase:pass});
     const result = { root:new X509Certificate(ca).raw, cert, key:leaf.export({type:'pkcs8',format:'pem'}) };
-    verify(result, address);
+    verify(result, address, name);
     return result;
   } finally {
     pass.fill(0);
@@ -83,7 +85,7 @@ export function issueBundle(address) {
   }
 }
 
-export function loadOrIssue(directory, address) {
+export function loadOrIssue(directory, address, name = '') {
   if (!lstatSync(directory).isDirectory()) throw new Error('설정 폴더를 확인해 주세요.');
   const paths = [certificateName(directory), ...files.slice(1)].map(file => join(directory, file));
   if (paths.some(path => existsSync(path))) {
@@ -91,9 +93,9 @@ export function loadOrIssue(directory, address) {
       throw new Error('다른 인증서가 있거나 파일이 빠졌어요. 기존 파일은 그대로 두었어요.');
     }
     const [root, cert, key] = paths.map(path => readFileSync(path));
-    return verify({root,cert,key}, address);
+    return verify({root,cert,key}, address, name);
   }
-  const { root, cert, key } = issueBundle(address);
+  const { root, cert, key } = issueBundle(address, name);
   const written = [];
   try {
     [root, cert, key].forEach((data, index) => {
