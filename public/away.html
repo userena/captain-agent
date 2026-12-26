@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fff1f8">
+  <title>기기 연결 · Captain Agent</title>
+  <link rel="stylesheet" href="/away.css">
+  <script type="module" src="/away.js"></script>
+</head>
+<body>
+  <header>
+    <div class="bar wrap">
+      <span class="brand" lang="en">Captain Agent</span>
+      <button id="logout" type="button" hidden>연결 해제</button>
+    </div>
+  </header>
+  <main class="wrap">
+    <noscript>이 기기를 연결하려면 브라우저에서 JavaScript를 켜 주세요.</noscript>
+    <p id="status" role="status">노트북과 연결을 확인하고 있어요.</p>
+    <p id="error" role="alert" hidden></p>
+    <button id="retry" type="button" hidden>연결 다시 확인</button>
+
+    <section id="pair" class="panel" hidden>
+      <div class="badge" aria-hidden="true">✦</div>
+      <h1>이 기기 연결하기</h1>
+      <p id="hint">Windows 노트북에서 이 기기용으로 발급한 8자리 코드를 입력하세요. 본인 기기에서만 연결해 주세요.</p>
+      <form id="pairForm" autocomplete="off">
+        <label for="code">일회용 등록 코드</label>
+        <input id="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{8}"
+          maxlength="8" required aria-describedby="hint" spellcheck="false">
+        <button class="primary">기기 연결</button>
+      </form>
+    </section>
+
+    <section id="workspace" hidden>
+      <div class="row device">
+        <strong id="device"></strong>
+        <small id="space"></small>
+      </div>
+      <div class="panel">
+        <h1 id="heading" tabindex="-1">작업 요청</h1>
+        <ol aria-label="처리 순서" class="stages">
+          <li id="plannerProvider"><b>Gemini</b>계획</li>
+          <li id="draftProvider" hidden><b>Claude</b>초안</li>
+          <li><b>Codex</b>최종 검토</li>
+        </ol>
+        <p id="missing" hidden></p>
+        <form id="editor" autocomplete="off">
+          <fieldset>
+            <legend>프로젝트</legend>
+            <label><input type="radio" name="project" value="dusklet" checked>더스크렛</label>
+            <label><input type="radio" name="project" value="dusklet-codex">더스크렛 · Codex만</label>
+            <label><input type="radio" name="project" value="agent">에이전트</label>
+          </fieldset>
+          <div class="row">
+            <label for="task">요청 내용</label>
+            <small id="length">0 / 1,200</small>
+          </div>
+          <textarea id="task" rows="5" maxlength="1200" required autocomplete="off" spellcheck="false"
+            placeholder="어떤 작업이 필요한가요?" aria-describedby="privacy length"></textarea>
+          <p id="privacy">비밀번호, 인증 코드, 개인 정보는 입력하지 마세요.</p>
+          <button id="preview" class="primary">전송 전 검토</button>
+        </form>
+        <section id="review" hidden>
+          <h2 id="target"></h2>
+          <p id="summary" dir="auto"></p>
+          <p id="notice">입력한 요청과 앞 단계의 답변을 순서대로 <span id="destinations">Google, OpenAI</span>에 보냅니다. 프로젝트 파일은 보내지 않아요. 각 서비스의 구독 한도가 차감되거나 API 요금이 발생할 수 있어요.</p>
+          <div id="actions" class="row">
+            <button type="button" id="edit">수정</button>
+            <button type="button" id="run" class="primary" aria-describedby="notice">선택한 서비스에 전송하고 실행</button>
+          </div>
+        </section>
+        <section id="result" hidden>
+          <h2 id="resultProject"></h2>
+          <p id="answer" dir="auto"></p>
+          <button id="again" type="button">새 작업</button>
+        </section>
+      </div>
+    </section>
+    <section id="disconnect" class="panel" hidden>
+      <h1 id="disconnectTitle" tabindex="-1">이 기기의 연결을 해제할까요?</h1>
+      <p>다시 사용할 때 새 등록 코드가 필요해요. 작성 중인 내용은 이 화면에서 사라집니다.</p>
+      <div class="row">
+        <button id="cancel" type="button">취소</button>
+        <button id="confirmLogout" type="button" class="primary">연결 해제</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
