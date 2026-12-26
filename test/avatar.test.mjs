@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAvatar } from '../public/avatar.js';
+import { usesDotCalls, dotCallIntent } from '../public/voice-controls.js';
 import { createReplyInbox } from '../public/speech.js';
 
 const ko = { lang: 'ko-KR', localService: true };
 const remote = { lang: 'ko-KR', localService: false };
 
-function setup(t, voices = [remote, ko], voiceChoice) {
+function setup(t, voices = [remote, ko], voiceChoice, deviceSpeech) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const paints = [], notices = [], moods = [], sounds = [], images = [];
   const ctx = { clearRect() {}, drawImage(img, ...coords) { paints.push(coords); },
@@ -37,9 +38,30 @@ function setup(t, voices = [remote, ko], voiceChoice) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
     t.after(() => old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]);
   }
-  const avatar = createAvatar({ mount, stage, voiceChoice, notify: msg => notices.push(msg), onMood: mood => moods.push(mood) });
+  const avatar = createAvatar({ mount, stage, voiceChoice, deviceSpeech, notify: msg => notices.push(msg), onMood: mood => moods.push(mood) });
   return { avatar, mount, stage, canvas, motion, synth, paints, notices, moods, sounds, images };
 }
+
+test('Dot calls keep the iPad output silent even for a saved device voice, warmup or remote read', t => {
+  const {avatar,sounds,notices}=setup(t,[ko],()=>ko.voiceURI,false);
+  assert.equal(avatar.prepareVoice(),false);
+  assert.deepEqual(avatar.voices('ko-KR'),[]);
+  let played;
+  assert.equal(avatar.speak('테스트',ok=>played=ok),false);
+  assert.equal(played,false);
+  assert.equal(avatar.speaking,false);
+  assert.deepEqual(sounds,[]);
+  assert.deepEqual(notices,[]);
+});
+
+test('Dot call routing distinguishes desktop iPadOS and regular tasks',()=>{
+  assert.equal(usesDotCalls({userAgent:'Mozilla/5.0 (iPad; CPU OS)'}),true);
+  assert.equal(usesDotCalls({platform:'MacIntel',maxTouchPoints:5}),true);
+  assert.equal(usesDotCalls({platform:'MacIntel',maxTouchPoints:0}),false);
+  assert.equal(usesDotCalls({platform:'Win32',maxTouchPoints:10}),false);
+  for(const line of ['닷 통화','팡팡이랑 통화해 줘','call Dot'])assert.equal(dotCallIntent(line),true);
+  for(const line of ['닷 통화 기록 보여 줘','예약 전화해 줘','call dot tomorrow'])assert.equal(dotCallIntent(line),false);
+});
 
 test('only the authenticated Dot URL loads, expressions keep the original portrait in bounds', async t => {
   const { avatar, canvas, paints, mount, images } = setup(t);

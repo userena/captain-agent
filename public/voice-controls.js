@@ -1,8 +1,88 @@
-export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,save,state}){
+export const usesDotCalls=({userAgent='',platform='',maxTouchPoints=0})=>
+  /iPad/i.test(userAgent)||platform==='MacIntel'&&maxTouchPoints>1;
+
+export const dotCallIntent=text=>/^(?:(?:닷|도트|팡팡이)(?:이?랑|하고|으로)?\s*(?:전화|통화)(?:\s*(?:연결|시작|걸어|해)(?:\s*줘)?)?|call (?:dot|pangpang))[.!? ]*$/i.test(text);
+
+// The iOS universal link opens the Dot entry. Calling requires the user's
+// phone-button tap in ChatGPT. No transcript or account URL goes in the link.
+const dotLink='<a class="btn primary" data-dot-call href="https://chatgpt.com/dots" target="_blank" rel="noopener noreferrer">팡팡이와 통화 <span aria-hidden="true">↗</span></a>';
+const dotHint='ChatGPT에서 팡팡이의 전화 버튼을 눌러 주세요.';
+
+const shortcutName='팡팡이 통화';
+const callShortcut='shortcuts://run-shortcut?name='+encodeURIComponent(shortcutName);
+const dotEntry='https://chatgpt.com/dots';
+function syncCallLinks(pref){
+  const direct=pref('dot.shortcut',false)===true;
+  for(const a of document.querySelectorAll('a[data-dot-call]')){
+    a.href=direct?callShortcut:dotEntry;
+    a.target=direct?'_self':'_blank';
+  }
+  for(const hint of document.querySelectorAll('[data-dot-hint]'))hint.hidden=direct;
+}
+
+export function installDotCalls({release,svg,pref}){
+  const bar=document.createElement('div');
+  bar.id='dotCallBar';
+  bar.innerHTML=`${dotLink}<button id="ipadCommand" data-do="ipadCommand">${svg('Mic')}<span>작업 지시</span></button><button id="dotCallSettings" data-do="voiceChoice" aria-label="닷 통화 설정">${svg('Settings')}</button>`;
+  document.getElementById('stage').append(bar);
+  document.getElementById('offline').querySelector('.stack').insertAdjacentHTML('beforeend',dotLink+'<small data-dot-hint>'+dotHint+'</small>');
+  syncCallLinks(pref);
+  const replay=document.querySelector('[data-do="replay"]');
+  replay.setAttribute('aria-label','닷 통화에 답변 가져가기');
+  replay.innerHTML=svg('ArrowUpRight');
+  document.addEventListener('click',event=>{
+    if(event.target.closest('a[data-dot-call],a[href="shortcuts://create-shortcut"]'))release();
+  },true);
+}
+
+export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,save,state,dotCalls=false}){
   const sheet=document.querySelector('#sheet');
   const ids={'ko-KR':'koChoice','en-US':'enChoice'};
   const providers=['ko-KR','en-US'];
-  function picker(){
+  function dotCall(reply){
+    modal('팡팡이와 통화',`
+      <p>닷에 설정한 목소리로 대화해요. <span data-dot-hint>${dotHint}</span></p>
+      ${reply?`<section class="voiceCard">
+        <label>가져갈 답변<textarea id="callReply" rows="4" readonly>${safe(reply)}</textarea></label>
+        <button id="copyCallReply" class="soft">답변 복사</button>
+        <small id="callCopyStatus" role="status">이 답변을 들으려면 복사해서 팡팡이 대화에 붙여넣고 통화에서 읽어 달라고 해 주세요.</small>
+      </section>`:''}
+      ${dotLink}
+      <section class="voiceCard">
+        <strong>한 번 눌러 통화하기</strong>
+        <p>아이패드 단축어 앱에서 ChatGPT의 ‘Call Dot’ 동작을 선택하고 ‘실행 시 열기’를 켜 두세요. 이름을 ‘${shortcutName}’로 저장한 뒤 아래에서 켜 주세요.</p>
+        <a class="btn soft" href="shortcuts://create-shortcut" rel="noreferrer">단축어 만들기 ↗</a>
+        <label class="callToggle"><input type="checkbox" id="useCallShortcut" ${pref('dot.shortcut',false)===true?'checked':''}>‘${shortcutName}’ 단축어 사용</label>
+        <small>이 아이패드에 선택을 기억해요. 동작이 보이지 않거나 통화가 안 되면 이 설정을 꺼 주세요.</small>
+      </section>
+      <small>통화 중에는 팡팡이에게 이어서 말하세요. 캡틴의 작업 결과는 화면에 표시돼요.</small>
+      ${button('ipadCommand','캡틴에 작업 지시','Mic','soft')}`);
+    syncCallLinks(pref);
+    const direct=sheet.querySelector('#useCallShortcut');
+    direct.onchange=()=>{
+      save('dot.shortcut',direct.checked);
+      syncCallLinks(pref);
+      if(pref('dot.shortcut',false)!==direct.checked){
+        direct.checked=!direct.checked;
+        notify('설정을 저장하지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.');
+      }
+    };
+    const copy=sheet.querySelector('#copyCallReply');
+    if(copy)copy.onclick=async()=>{
+      const status=sheet.querySelector('#callCopyStatus');
+      try{
+        await navigator.clipboard.writeText(reply);
+        status.textContent='복사했어요. 팡팡이 대화에 붙여넣어 주세요.';
+      }catch{
+        if(!copy.isConnected||!sheet.open)return;
+        const box=sheet.querySelector('#callReply');
+        box.focus();box.select();
+        status.textContent='선택한 답변을 길게 눌러 복사해 주세요.';
+      }
+    };
+  }
+  function picker(reply=''){
+    if(dotCalls)return dotCall(reply);
     modal('팡팡이 목소리',`
       <p>한국어와 영어를 따로 고를 수 있어요. 각 기기에 설치된 목소리만 사용하고 이 브라우저에 선택을 저장해요.</p>
       ${providers.map(locale=>`<section class="voiceCard">
@@ -90,7 +170,7 @@ export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,sa
             <code class="fingerprint">${safe(result.url)}</code>
             ${result.url.includes('.local:')?'<p>이 이름으로 홈 화면에 추가하세요. 노트북의 IP 주소가 바뀌어도 같은 집 Wi-Fi에서 사용할 수 있어요.</p>':''}
             ${result.direct?`<p>공유기에서 이름을 찾지 못하면 이번 연결에 한해 아래 주소를 사용하세요.</p><code class="fingerprint">${safe(result.direct)}</code>`:''}
-            <p>두 번째 QR로 열고 인증서 경고가 없는지 확인하세요. 홈 화면에 추가한 뒤 팡팡이를 누르고 마이크와 음성 인식을 허용하세요.</p>
+            <p>두 번째 QR로 열고 인증서 경고가 없는지 확인하세요. 홈 화면에 추가한 뒤 아이패드에서는 작업 지시를, 다른 기기에서는 팡팡이를 누르고 마이크와 음성 인식을 허용하세요.</p>
           </section>
           <p>이미 설치했다면 3번부터 시작하세요. 만료된 다운로드 QR은 새로 발급할 수 있어요.</p>
           ${button('mobileVoice','연결 안내로 돌아가기','ChevronLeft','soft')}`);

@@ -3,7 +3,7 @@ import {openGeminiReview} from './gemini-review.js';
 import {createOperationsPanel} from './operations.js';
 import {createConcierge} from './concierge.js';
 import {deviceCalendar,calendarIntent} from './calendar-core.js';
-import {createVoiceControls} from './voice-controls.js';
+import {createVoiceControls,installDotCalls,usesDotCalls,dotCallIntent} from './voice-controls.js';
 import {spokenReply} from './spoken-reply.js';
 import {deviceIntent,probeLocalSpeech,reading} from './device-senses.js';
 import {createSight,sightIntent,liveQuestion} from './sight.js';
@@ -43,7 +43,9 @@ const close=()=>sheet.close();
 const field=(name,label,value='',attrs='')=>`<label>${label}<input name="${name}" value="${safe(value)}" ${attrs}></label>`;
 const pref=(key,fallback)=>{try{return JSON.parse(localStorage.getItem('pang.'+key))??fallback}catch{return fallback}};
 const save=(key,value)=>{try{localStorage.setItem('pang.'+key,JSON.stringify(value))}catch{}};
-let state, busy=false, voice=pref('voice',true), history=pref('history',[]), timer, avatarLoaded=false;
+const dotCalls=usesDotCalls(navigator);
+const characterLabel=dotCalls?'팡팡이에게 작업 지시':'팡팡이와 음성 대화';
+let state, busy=false, voice=!dotCalls&&pref('voice',true), history=pref('history',[]), timer, avatarLoaded=false;
 function notify(text) {
   if(sheet.open){$('#sheetError').textContent=text;$('#sheetError').hidden=false;return;}
   clearTimeout(timer);
@@ -52,7 +54,7 @@ function notify(text) {
   timer=setTimeout(()=>$('#toast').hidden=true,4800);
 }
 const avatar=createAvatar({
-  mount:$('.avatar'),stage:$('#stage'),notify,voiceChoice:lang=>pref('voice.'+lang,''),voiceRate:()=>pref('voice.rate',0.96),
+  mount:$('.avatar'),stage:$('#stage'),notify,deviceSpeech:!dotCalls,voiceChoice:lang=>pref('voice.'+lang,''),voiceRate:()=>pref('voice.rate',0.96),
   onMood(mood){$('#mood span').textContent=moodLabels[mood];$('#reaction').textContent=reactions[mood]||'';},
 });
 let locale=pref('recognition','ko-KR')==='en-US'?'en-US':'ko-KR';
@@ -101,6 +103,12 @@ const talk=createConversation({
   },
   onSession(active){
     if(!active){sight.cancelStart();voiceTurn++;waitingForPC.length=0;screenOnce=false;clearTimeout(screenTimeout)}
+    if(dotCalls){
+      const command=$('#ipadCommand');
+      command.setAttribute('aria-pressed',active);
+      command.querySelector('span').textContent=active?'듣기 종료':'작업 지시';
+      $('#character').setAttribute('aria-label',active?'작업 지시 다시 듣기':characterLabel);
+    }
     const mic=$('#mic'),en=locale==='en-US';
     mic.innerHTML=svg(active?'MicOff':'Mic');
     mic.classList.toggle('listening',active);
@@ -108,6 +116,7 @@ const talk=createConversation({
   },
   onText(text){
     const command=stripWakeWord(text);
+    if(dotCalls&&(dotCallIntent(command)||dotCallIntent(text)))return voiceControls.picker();
     if(screenOnce){
       talk.stop();
       if(!command||/^(?:취소|아니|그만|멈춰|stop|cancel|never mind)[.!? ]*$/i.test(command))return caption('화면 요청을 취소했어요.');
@@ -126,6 +135,7 @@ const talk=createConversation({
     }
     const phrase=command.replace(/[.!? ]+$/,'');
     if(/^(?:팡팡아\s*)?(?:말(?:을|투|하는 속도)?\s*)?(?:좀\s*|조금\s*)?(?:천천히|느리게|빠르게|빨리|보통 속도로|원래 속도로)\s*(?:말해|얘기해|해)\s*(?:줘|주세요)?$/.test(phrase)){
+      if(dotCalls)return voiceControls.picker();
       const speed=/천천히|느리게/.test(phrase) ? .84 : /빠르게|빨리/.test(phrase) ? 1.08 : .96;
       save('voice.rate',speed);
       return respond(text,speed<.9?'좋아요. 천천히 말할게요.':speed>1?'조금 더 빠르게 얘기할게요.':'이제 원래 속도로 말할게요.',{transient:true});
@@ -172,7 +182,7 @@ const talk=createConversation({
 function reveal(){
   talk.stop();avatar.stop();caption('');
   document.body.classList.remove('solo');
-  $('#character').setAttribute('aria-label','팡팡이와 음성 대화');
+  $('#character').setAttribute('aria-label',characterLabel);
   document.querySelector('meta[name=theme-color]').content='#fff1f8';
   window.scrollTo(0,0);
 }
@@ -180,11 +190,18 @@ function focusCaptain(){
   talk.stop();speech.cancel();avatar.stop();caption('');
   if(sheet.open)close();
   document.body.classList.add('solo');
-  $('#character').setAttribute('aria-label','팡팡이와 음성 대화');
+  $('#character').setAttribute('aria-label',characterLabel);
   document.querySelector('meta[name=theme-color]').content='#ffcee6';
   window.scrollTo(0,0);
 }
 function voiceButton(){
+  if(dotCalls){
+    $('#character').setAttribute('aria-label',characterLabel);
+    $('#voice').removeAttribute('aria-pressed');
+    $('#voice').innerHTML=svg('AudioLines');
+    $('#voice').setAttribute('aria-label',$('#voice').title='팡팡이와 닷 통화');
+    return;
+  }
   $('#voice').innerHTML=svg(voice?'Volume2':'VolumeX');
   $('#voice').setAttribute('aria-pressed',voice);
   $('#voice').title=voice?'음성 응답 끄기':'음성 응답 켜기';
@@ -199,7 +216,10 @@ function modal(title,html) {
   if(!sheet.open) sheet.showModal();
   sheet.scrollTop=0;
 }
-const voiceControls=createVoiceControls({api,modal,safe,notify,button,avatar,pref,save,state:()=>state});
+const voiceControls=createVoiceControls({api,modal,safe,notify,button,avatar,pref,save,state:()=>state,dotCalls});
+if(dotCalls)installDotCalls({svg,pref,release(){
+  suspend();recorder.stop();sight.stop();
+}});
 const recorder=createScreenRecorder({api,modal,notify,button,safe,close,onText(text){
   const command=stripWakeWord(text);
   if(!command||/^(?:취소|아니|그만|멈춰|stop|cancel|never mind)[.!? ]*$/i.test(command))return notify('화면 요청을 취소했어요.');
@@ -208,7 +228,7 @@ const recorder=createScreenRecorder({api,modal,notify,button,safe,close,onText(t
 const sight=createSight({modal,button,notify,avatar,setup:()=>voiceControls.setup(),
   stopReading:()=>avatar.stop(),ask:text=>submit({text},false,undefined,true),
   listen:()=>{
-    focusCaptain();$('#character').click();
+    focusCaptain();startCommand();
     if(talk.active)cameraAction('실시간 보기');
   },
   ready:()=>!busy&&!offline.open&&!!state,
@@ -429,7 +449,17 @@ input.addEventListener('input',()=>{input.style.height='24px';input.style.height
 input.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$('#command').requestSubmit()}
 });
-$('#command').onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!text){input.focus();return} if(localAction(text)){draft('');return}if(!cameraAction(text,true))submit({text},true)};
+$('#command').onsubmit=e=>{
+  e.preventDefault();
+  const text=input.value.trim();
+  if(!text){input.focus();return}
+  if(dotCalls&&(dotCallIntent(text)||dotCallIntent(stripWakeWord(text)))){
+    draft('');
+    return voiceControls.picker();
+  }
+  if(localAction(text)){draft('');return}
+  if(!cameraAction(text,true))submit({text},true);
+};
 let conversation;
 async function submit(request,clear=false,spokenTurn,visual=false){
   if(busy)return;
@@ -750,11 +780,11 @@ function settings(){
     ${row('connect',state.owner?'휴대폰 · iPad 연결':'PC 연결 정보','Wifi')}
     ${row('studio','개발실','SquareTerminal')}${row('debate','AI 토론방','MessageCircle')}
     ${state.owner?row('geminiReview','제미나이 검토','MessageCircle'):''}
-    ${row('full','전체 화면','Maximize')}${row('power','컴퓨터 전원','Power')}${row('toggleVoice',voice?'음성 응답 끄기':'음성 응답 켜기',voice?'Volume2':'VolumeX')}
-    ${row('voiceChoice','팡팡이 목소리','AudioLines')}${row('mobileVoice','폰 · iPad 마이크','Mic')}
+    ${row('full','전체 화면','Maximize')}${row('power','컴퓨터 전원','Power')}${dotCalls?'':row('toggleVoice',voice?'음성 응답 끄기':'음성 응답 켜기',voice?'Volume2':'VolumeX')}
+    ${row('voiceChoice',dotCalls?'팡팡이와 닷 통화':'팡팡이 목소리','AudioLines')}${row('mobileVoice','폰 · iPad 마이크','Mic')}
     ${row('eyes','팡팡이의 눈 · 카메라','Camera')}
     ${row('language',locale==='ko-KR'?'음성 인식 · 한국어 → English':'Voice input · English → 한국어','Mic')}
-    <p>일반 질문은 노트북에 로그인한 Codex가 답해요. 이 화면의 최근 세 차례 대화는 노트북 메모리에 최대 10분 동안 유지해요. 음성 인식 과정에서 브라우저 제조사가 음성을 처리할 수 있어요. 응답은 기기에 설치된 목소리로 읽고 이 브라우저에 기록을 40개까지 저장해요.</p>
+    <p>일반 질문은 노트북에 로그인한 Codex가 답해요. 이 화면의 최근 세 차례 대화는 노트북 메모리에 최대 10분 동안 유지해요. 음성 인식 과정에서 브라우저 제조사가 음성을 처리할 수 있어요. ${dotCalls?'닷 통화는 ChatGPT 앱에서 열려요. 여기서는 답변을 글로 보여 드려요.':'응답은 기기에 설치된 목소리로 읽어요.'} 이 브라우저에 기록을 40개까지 저장해요.</p>
     ${row('background','배경 그라데이션','WandSparkles')}
     <strong>내 캐릭터</strong>
     ${row('portraitVersion',pref('classic',false)?'고화질 캐릭터로 바꾸기':'기존 Dot 원본으로 바꾸기','Sparkles')}
@@ -988,7 +1018,7 @@ async function checkReplies(){
 }
 function historyPage(){
   modal('작업 기록',history.length?
-    history.map((h,i)=>`<div class="record"><time>${new Date(h.at).toLocaleString('ko-KR')}</time><strong>${safe(h.text)}</strong><p>${safe(h.reply)}</p>${button('hear:'+i,'답변 듣기','Volume2','text')}</div>`).join('')+
+    history.map((h,i)=>`<div class="record"><time>${new Date(h.at).toLocaleString('ko-KR')}</time><strong>${safe(h.text)}</strong><p>${safe(h.reply)}</p>${button('hear:'+i,dotCalls?'닷 통화에 가져가기':'답변 듣기',dotCalls?'ArrowUpRight':'Volume2','text')}</div>`).join('')+
     button('clear','이 기기의 기록 지우기','Trash2','soft'):
     '<p>아직 기록이 없어요. 홈에서 “PC 상태 알려 줘”라고 해 보세요.</p>');
 }
@@ -996,6 +1026,18 @@ function help(){
   modal('이렇게 말해 보세요',`<p>마이크를 눌러 한국어로 말하고, 전송 전에 내용을 확인해 주세요. 앱 마이크가 지원되지 않으면 키보드의 받아쓰기를 사용하세요.</p>
     <div class="rowlist">${['팡팡아, 내 컴퓨터 상태 알려 줘','내 컴퓨터 목록','맥북 소리 줄여 줘','전화로 예약해 줘','앱 테스트 돌려 줘','서버 상태 알려 줘','디비 상태 확인해 줘','바탕화면 사진 정리해 줘','컴 용량 관리해 줘','깃허브 변경 사항 보여 줘','AWS 연결 확인해 줘','컴퓨터 꺼 줘','유튜브에서 재즈 검색해 줘','유튜브 일시정지','유튜브 10초 앞으로','메모장 열어 줘','소리 좀 줄여 줘','거실 불 켜 줘','거실 조명 밝기 오십 퍼센트로 해 줘','책상 플러그 꺼 줘','닷에게 이번 주 일정 정리해 줘'].map(t=>button('example',t,'MessageCircle')).join('')}</div>
     <p>조명과 플러그는 등록된 이름으로 불러 주세요. 여러 기기가 있으면 방 이름까지 말해 주세요.</p>`);
+}
+function startCommand(){
+  if(sheet.open||offline.open||document.hidden)return;
+  sight.cancelStart();
+  voiceTurn++;
+  caption('');
+  if(!talk.listening){
+    speech.cancel();avatar.stop();
+    if(voice&&window.isSecureContext)avatar.prepareVoice(locale);
+  }
+  avatar.react('wave');
+  talk.start();
 }
 async function act(el){
   const [action,arg]=el.dataset.do.split(':');
@@ -1027,18 +1069,13 @@ async function act(el){
   if(Object.hasOwn(checks,action))return submit({text:checks[action]});
   if(action==='stopEyes'){sight.stop();notify('카메라를 껐어요.');return}
   if(action==='reveal'){if(held){held=false;return}return reveal()}
+  if(action==='ipadCommand'&&dotCalls){
+    if(talk.active){talk.stop();avatar.stop();return}
+    if(!solo()||sheet.open)focusCaptain();
+    return startCommand();
+  }
   if(action==='hello'){
-    if(sheet.open||offline.open||document.hidden)return;
-    sight.cancelStart();
-    voiceTurn++;
-    caption('');
-    if(!talk.listening){
-      speech.cancel();avatar.stop();
-      if(voice&&window.isSecureContext)avatar.prepareVoice(locale);
-    }
-    avatar.react('wave');
-    talk.start();
-    return;
+    return startCommand();
   }
   if(action==='mic'&&talk.active){talk.stop();avatar.stop();return}
   if(!state)return refresh();
@@ -1058,6 +1095,7 @@ async function act(el){
     case 'mobileVoice':return voiceControls.setup();
     case 'language':if(sheet.open)close();return changeLanguage(locale==='ko-KR'?'en-US':'ko-KR');
     case 'voice': case 'toggleVoice':
+      if(dotCalls)return voiceControls.picker();
       talk.stop();voice=!voice;save('voice',voice);voiceButton();
       if(voice)avatar.speak('이제 한국어로 답할게요.');else avatar.stop();
       if(action==='toggleVoice')settings();return;
@@ -1070,8 +1108,9 @@ async function act(el){
     case 'history':return historyPage();
     case 'clear':return modal('기록을 지울까요?',`<p>이 브라우저에 저장된 명령과 답변이 지워져요. 새 답장 확인도 중단됩니다. PC에 저장된 파일은 유지됩니다.</p>${button('erase','기록 지우기','Trash2','primary')}`);
     case 'erase':history=[];save('history',[]);$('#response').hidden=true;return close();
-    case 'replay':return avatar.speak($('#answer').textContent);
-    case 'hear':close();return avatar.speak(history[+arg].reply);
+    case 'replay':return dotCalls?voiceControls.picker($('#answer').textContent):avatar.speak($('#answer').textContent);
+    case 'hear':if(dotCalls)return voiceControls.picker(history[+arg].reply);
+      close();return avatar.speak(history[+arg].reply);
     case 'dismiss':avatar.stop();$('#response').hidden=true;return;
     case 'retry':close();return refresh();
     case 'refresh':el.disabled=true;await refresh();el.disabled=false;return;

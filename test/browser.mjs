@@ -730,3 +730,5 @@ try {
   server.close();env.close();
   await rm(directory,{recursive:true,force:true});
 }
+
+await import('../tools/ipad-dot-call.mjs');

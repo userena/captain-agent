@@ -178,14 +178,15 @@ function speechChunks(text) {
   return chunks;
 }
 
-export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () => '', voiceRate = () => .96 }) {
+export function createAvatar({ mount, stage, notify, onMood, deviceSpeech = true, voiceChoice = () => '', voiceRate = () => .96 }) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   canvas.setAttribute('aria-hidden', 'true');
   // A few browsers enumerate voices asynchronously on the first request.
-  try { window.speechSynthesis?.getVoices(); } catch { /* Check again on playback. */ }
+  try { if(deviceSpeech)window.speechSynthesis?.getVoices(); } catch { /* Check again on playback. */ }
   function voices(locale) {
+    if(!deviceSpeech)return [];
     try {
       return installed(window.speechSynthesis.getVoices(),locale).map(({id,name,lang})=>({id,name,lang}));
     } catch { return []; }
@@ -319,6 +320,7 @@ export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () =>
   // Called only from a user gesture enabling speech. Do not queue any text
   // until there is an explicit local voice, including for this silent request.
   function prepareVoice(locale='ko-KR') {
+    if(!deviceSpeech)return false;
     if(prepared||priming||voice)return true;
     try {
       const synth=window.speechSynthesis;
@@ -341,6 +343,7 @@ export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () =>
     } catch { endPreparation(); return false; }
   }
   function speak(text, done) {
+    if(!deviceSpeech){done?.(false);return false;}
     endPreparation(true);
     cancelVoice();
     if (!text?.trim()) {

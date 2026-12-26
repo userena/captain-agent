@@ -310,6 +310,18 @@ dialog .listbox input[type=checkbox]{width:20px;height:20px;padding:0;margin:0;a
   .studio .chips,.studio .eyeline{justify-content:flex-start}
 }
 
+#dotCallBar{display:none}
+.solo #dotCallBar{position:absolute;bottom:max(14px,env(safe-area-inset-bottom));display:flex;justify-content:center;flex-wrap:wrap;align-items:center;gap:8px;width:min(96%,480px);pointer-events:auto;z-index:2}
+#dotCallBar .btn,#ipadCommand{min-height:48px;border-radius:30px;box-shadow:var(--shadow)}
+#dotCallBar .btn{background:#95205f;border-color:#95205f}
+#ipadCommand{background:white;color:#78214f;border:1px solid var(--edge)}
+#ipadCommand[aria-pressed=true]{background:#431934;color:white}
+#dotCallSettings{width:48px;height:48px;border-radius:50%;background:var(--glass);box-shadow:var(--shadow);color:#78214f}
+dialog .callToggle{display:flex;align-items:center;gap:10px;min-height:44px}
+dialog .callToggle input[type=checkbox]{width:22px;height:22px;min-height:0;margin:0;accent-color:var(--berry)}
+.solo .stage:has(#dotCallBar) #character{width:min(97vw,82dvh);height:min(97vw,82dvh);margin-bottom:10dvh}
+.solo .stage:has(#dotCallBar) #voiceReply{bottom:calc(82px + env(safe-area-inset-bottom));z-index:1}
+@media(max-width:400px){#dotCallBar .btn,#ipadCommand{font-size:14px;padding-inline:8px;gap:4px}}
 #reveal,#voiceReply{display:none}
 body.solo{height:100dvh;background:radial-gradient(ellipse at 50% 45%,#fff5fd 0%,#ffe2f3 38%,#ffcee6 78%,#ffc0df);overscroll-behavior:none;overflow:hidden;min-height:0}
 .solo header,.solo .intro,.solo #dock,.solo #quick,.solo #devices,.solo .stage>.jewel,.solo .stage>.planet,.solo .ring,.solo .shine,.solo .disco,.solo #reaction,.solo .hero:before,.solo .hero:after{display:none}
