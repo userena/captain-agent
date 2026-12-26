@@ -68,7 +68,8 @@ export async function finishCaptain({root,base,files,message,excluded=[],git=cap
   requireState(Array.isArray(files)&&files.length>0&&files.length<=60&&new Set(files).size===files.length);
   const names=[...files].sort();
   requireState(names.every(f=>typeof f==='string'&&permitted.test(f)&&!excluded.includes(f)),'이전 작업, 삭제 또는 자동 게시 범위 밖의 파일이 있어요.');
-  requireState(!relative(root,await realpath((await git(['rev-parse','--show-toplevel'])).trim())));
+  root=await realpath(root);
+  requireState(!relative(root,await realpath((await git(['rev-parse','--show-toplevel'])).trim())),'Git 저장소와 실제 작업 폴더가 달라요.');
   await guard(git,base);
   const selection=async()=>{
     const valid=await captainSelection(root,git,message);

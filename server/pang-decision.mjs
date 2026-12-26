@@ -26,7 +26,10 @@ export function decideTeam(reviews,checks){
   const hold=reviews.find(item=>item.vote==='보류');
   if(hold)return ask(hold.name+'에서 위험을 짚었어요. 이 문제부터 확인할까요?');
   const question=reviews.find(item=>item.vote==='질문');
-  if(question)return ask(question.name+'에서 확인이 필요하대요. '+question.note.slice(0,140)+(/[?？]$/.test(question.note)?'':' 이 부분을 먼저 정할까요?'));
+  if(question){
+    const first=question.note.match(/^[^?？]{1,140}[?？]/u)?.[0];
+    return ask(first||question.note.slice(0,140)+' 이 부분을 먼저 정할까요?');
+  }
   if(!reviews.every(item=>item.vote==='진행'))
     return ask('세 의견이 일치하는지 확인하지 못했어요. 의견 차이를 먼저 정리할까요?');
   return {proceed:true,message:'세 의견을 종합해 이 방법을 권해요. '+reviews[2].note};

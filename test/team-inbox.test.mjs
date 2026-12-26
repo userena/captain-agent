@@ -35,6 +35,64 @@ test('only an approved team can run after acknowledgement and only its own calle
   now=600001;
   assert.deepEqual(read('tablet'),{replies:{}});
 });
+test('an authorized child job keeps the original receipt until its real answer arrives',async()=>{
+  let now=0,reads=0,completed=0,spoken='';
+  const inbox=createTeamInbox(()=>now),child='b'.repeat(32);
+  const job=inbox.defer('tablet',async()=>({type:'queued',receipt:child,reply:'대기 중',delivered:text=>{spoken=text}}),
+    result=>{completed++;return 'trace'});
+  const id=job.receipt;
+  await tick();
+  const get=async(caller,value)=>{
+    await inbox.lookup(id,caller,async key=>{reads++;assert.equal(key,child);return value});
+    return inbox.collect([id],caller,{replies:{}});
+  };
+  assert.deepEqual(await get('other','wrong'),{replies:{}});
+  assert.equal(reads,0);
+  assert.deepEqual(await get('tablet',null),{replies:{}});
+  assert.equal(completed,0);
+  now=610000;
+  const result={replies:{[id]:'검증 완료'},traces:{[id]:'trace'}};
+  assert.deepEqual(await Promise.all([get('tablet','검증 완료'),get('tablet','검증 완료')]),[result,result]);
+  assert.equal(completed,1);
+  assert.equal(spoken,'검증 완료');
+  assert.deepEqual(await get('other',''),{replies:{}});
+  assert.equal(await inbox.lookup('c'.repeat(32),'tablet',async()=> 'ordinary'),'ordinary');
+  now+=600001;
+  assert.deepEqual(inbox.collect([id],'tablet',{replies:{}}),{replies:{}});
+});
+test('Dot directs one approved Captain change and the tablet recalls delivery rather than queue acknowledgement',async()=>{
+  const inbox=createTeamInbox();
+  const question='닷아, 캡틴 앱에 음성 취소 버튼을 추가해 줘';
+  const change=question.split(', ')[1],child='a'.repeat(32);
+  const events=[];
+  const yes=async()=> '[진행] 버튼을 확인해요.';
+  const service=createDotPipeline({pipeline:assert.fail,verify:async()=>({ok:true,passed:18,failed:0}),single:yes,finish:yes});
+  const ctx={caller:'tablet',secure:true,allowed:async()=>true,
+    review:async({text})=>{assert.match(text,/Dot 지휘 .*공개 GitHub/);events.push('approved');return true},
+    direct:async text=>{events.push('directed');assert.equal(text,change);return {name:'사용 흐름',roles:['A','B']}},
+    implement:async text=>{events.push('queued');assert.equal(text,change);return {type:'queued',receipt:child,reply:'접수'}},
+    deferTeam:run=>inbox.defer('tablet',run)};
+  const ticket=await service.command(question,ctx);
+  await tick();
+  assert.equal(ticket.team,true);
+  assert.deepEqual(events,['approved','directed','queued']);
+  const id=ticket.receipt;
+  assert.deepEqual(inbox.collect([id],'tablet',{replies:{}}),{replies:{}});
+  await inbox.lookup(id,'tablet',async key=>{assert.equal(key,child);return '테스트를 통과했고 깃허브에 올렸어요.'});
+  const delivered=inbox.collect([id],'tablet',{replies:{}}).replies[id];
+  assert.match(delivered,/깃허브/);
+  assert.equal((await service.command('아까 결과 다시 말해줘',ctx)).reply,delivered);
+  const other=await service.command(question,{...ctx,direct:async()=>null,implement:assert.fail});
+  await tick();
+  assert.match(inbox.collect([other.receipt],'tablet',{replies:{}}).replies[other.receipt],/시작하지 않았어요/);
+});
+test('one spoken clarification is enough even when a reviewer adds an explanation',async()=>{
+  const {decideTeam}=await import('../server/pang-decision.mjs');
+  const vote={vote:'진행',note:'좋아요.'};
+  const result=decideTeam([vote,vote,{vote:'질문',name:'Codex',note:'짧은 예문을 듣고 말투를 골라 볼까요? 다음 제안도 살펴봐요.'}]);
+  assert.equal(result.proceed,false);
+  assert.equal(result.message,'짧은 예문을 듣고 말투를 골라 볼까요?');
+});
 test('disconnects and failures never publish a partial report',async()=>{
   const inbox=createTeamInbox();
   const job=inbox.defer('tablet',async()=>{throw Error('private')});

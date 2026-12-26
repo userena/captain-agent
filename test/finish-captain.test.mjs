@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -50,9 +50,11 @@ async function fixture(t){
 
 test('publishes the verified change to a local bare remote and preserves unrelated edits',async t=>{
   const f=await fixture(t);
+  const alias=join(f.root,'..','short-work-path');
+  await symlink(f.root,alias,'junction');
   await f.write('public/other.js','unrelated');
   let checks=0;
-  await f.finish({verify:async dir=>{
+  await f.finish({root:alias,verify:async dir=>{
     checks++;
     assert.notEqual(dir,f.root);
     assert.equal(await readFile(join(dir,target),'utf8'),content);

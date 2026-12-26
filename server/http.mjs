@@ -305,7 +305,7 @@ export function handler({network, voiceCheck, verifyHome, access, getService, mo
           return reply(200,{text:wrapPrompt(data.text,data.receipt)});
         case '/api/replies': {
           if (!Array.isArray(data.ids) || data.ids.length>40) return fail(400,'답장 번호를 확인해 주세요.');
-          const items=await Promise.all(data.ids.map(async id=>[id,await readReply(id)]));
+          const items=await Promise.all(data.ids.map(async id=>[id,await teams.lookup(id,caller,readReply)]));
           return reply(200,teams.collect(data.ids,caller,{replies:Object.fromEntries(items.filter(([,answer])=>answer))}));
         }
         case '/api/organize':

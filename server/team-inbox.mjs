@@ -16,12 +16,37 @@ export function createTeamInbox(now=Date.now){
     const failure={type:'answer',reply:'팀 검토가 중단됐어요. 노트북에서 연결을 확인해 주세요.'};
     const settle=result=>{
       if(!jobs.has(receipt)||item.until<=now())return;
+      if(result?.type==='queued'){
+        if(/^[a-f0-9]{32}$/.test(result.receipt)&&result.receipt!==receipt&&!jobs.has(result.receipt)){
+          item.child=result.receipt;
+          item.finished=finished;
+          item.delivered=result.delivered;
+          item.until=now()+30*60_000;
+          return;
+        }
+        result=failure;
+      }
       const value=typeof result?.reply==='string'&&result.reply.trim()?result:failure;
       item.reply=value.reply;
       item.trace=finished?.(value);
     };
     void Promise.resolve().then(run).then(settle,()=>settle(failure));
     return {type:'queued',team:true,receipt,reply:'승인됐어요. 팀 검토를 시작할게요. 결과가 오면 읽어 드릴게요.'};
+  }
+  async function lookup(id,caller,read){
+    prune();
+    const item=jobs.get(id);
+    if(!item)return read(id);
+    if(item.caller!==caller||!item.child||item.reply)return null;
+    const text=await read(item.child);
+    if(jobs.get(id)!==item||item.until<=now()||item.reply||typeof text!=='string'||!text.trim())return null;
+    item.reply=text;
+    item.until=now()+600000;
+    item.trace=item.finished?.({type:'answer',reply:text});
+    item.delivered?.(text);
+    delete item.finished;
+    delete item.delivered;
+    return null;
   }
   function collect(ids,caller,{replies}){
     prune();
@@ -34,5 +59,5 @@ export function createTeamInbox(now=Date.now){
     }
     return Object.keys(traces).length?{replies,traces}:{replies};
   }
-  return {defer,collect};
+  return {defer,collect,lookup};
 }
