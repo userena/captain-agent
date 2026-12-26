@@ -78,6 +78,14 @@ export function createMonitor({dataDir,getProfile,readJSON,writeJSON,push,storag
   let current,partial=false,storageIssue=false;
   const recentFailures=[];
   const enabled=()=>config.enabled===true;
+  // Missing telemetry is a coverage gap, not evidence of a service incident.
+  // Keep every existing record, but never let a gap re-announce old findings.
+  function announcements(){
+    const events=state.events.filter(e=>e.key!=='unavailable');
+    const latest=events[0];
+    return {pending:events.filter(e=>!e.ack),
+      latest:latest&&now()-latest.detected<=30*minute?latest.id:null};
+  }
   function persist(){
     try{writeJSON(cacheFile,state);storageIssue=false}catch{storageIssue=true}
   }
@@ -90,7 +98,7 @@ export function createMonitor({dataDir,getProfile,readJSON,writeJSON,push,storag
   function record(finding,observations){
     const seen=state.events.find(x=>same(x,finding)&&x.level===finding.level);
     const cooldown=(finding.key==='localFree'?720:30)*minute;
-    if(seen&&(seen.at===finding.at||now()-seen.detected<cooldown))return false;
+    if(seen&&finding.key!=='unavailable'&&(seen.at===finding.at||now()-seen.detected<cooldown))return false;
     const {key,label,target,level,at,detail}=finding;
     const id=randomUUID();
     const event={id,key,label,target,level,at,detected:now(),detail};
@@ -134,14 +142,15 @@ export function createMonitor({dataDir,getProfile,readJSON,writeJSON,push,storag
       const misses=failed?(last?.misses||0)+1:0;
       state.snapshots[name]={signals,sources,checked:now(),misses};
       const alerts=[...findings,...detect(signals,state.history)];
-      if(name!=='cost'&&misses>=2)alerts.push({key:'unavailable',label:'감시 자료 수집 실패',target:name==='security'?'AWS 보안':'서버 성능',
+      if(name!=='cost'&&misses===2)alerts.push({key:'unavailable',label:'감시 자료 수집 실패',target:name==='security'?'AWS 보안':'서버 성능',
         at:iso(now()),level:'warn',detail:'연속 두 차례 이상 확인하지 못했어요. 기간 중 이상 여부를 알 수 없어요.'});
       const fresh=signals.filter(p=>!state.history.some(old=>same(old,p)&&old.at===p.at));
       state.history=[...fresh,...state.history].filter(p=>now()-Date.parse(p.at)<=130*minute).slice(0,600);
       let added=false;
       for(const item of alerts.reverse()){
         const samples=signals.filter(s=>s.target===item.target);
-        if(record(item,samples.length?samples:sources.map(({name,ok})=>({name,ok}))))added=true;
+        const recorded=record(item,samples.length?samples:sources.map(({name,ok})=>({name,ok})));
+        if(recorded&&item.key!=='unavailable')added=true;
       }
       persist();
       if(added&&!notified){notified=true;void send()}
@@ -157,7 +166,7 @@ export function createMonitor({dataDir,getProfile,readJSON,writeJSON,push,storag
   // clients must never include the private snapshot or evidence identifiers.
   async function home({op,subscription}={}, {secure=false}={}){
     if(op==='summary'){
-      const pending=enabled()?state.events.filter(event=>!event.ack):[];
+      const {pending,latest}=enabled()?announcements():{pending:[],latest:null};
       const database=event=>['storage','connections'].includes(event.key) ||
         (event.key==='cpu' && aws?.databases.some(db=>db.id===event.target));
       const serverKeys=['health','cpu','latency','errorRate','errors','clientErrorRate','clientErrors','requests','traffic'];
@@ -166,7 +175,7 @@ export function createMonitor({dataDir,getProfile,readJSON,writeJSON,push,storag
         enabled:enabled(),
         covered:!!(enabled() && awsReady() && performance?.signals?.length && performance.sources?.every(s=>s.ok)),
         unread:pending.length,
-        latest:pending.length?digest('home-alert:'+state.events[0].id):null,
+        latest:pending.length&&latest?digest('home-alert:'+latest):null,
         database:pending.some(database),
         server:pending.some(event=>serverKeys.includes(event.key)&&!database(event)),
         critical:pending.some(event=>event.level==='critical'),
@@ -181,7 +190,10 @@ export function createMonitor({dataDir,getProfile,readJSON,writeJSON,push,storag
   }
   async function request({op='status',id,enable,subscription,endpoint}={},client){
     if(op==='status')return snapshot();
-    if(op==='summary')return {latest:state.events[0]?.id,unread:state.events.filter(e=>!e.ack).length};
+    if(op==='summary'){
+      const {latest,pending}=announcements();
+      return {latest,unread:pending.length};
+    }
     if(op==='settings'&&typeof enable==='boolean'){
       if(enable===enabled())return snapshot();
       writeJSON(configFile,{...config,enabled:enable});config.enabled=enable;

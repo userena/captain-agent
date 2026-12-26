@@ -29,15 +29,16 @@ function waitForFrame(video,signal,play=false){
   });
 }
 
-// Only the previous 24 × 18 sample is kept, locally, until the next sample.
-function motionTimer(documentRef,video,track,onMotion){
+// The movement gesture uses adjacent samples. A live scene change must
+// persist across two samples relative to the last stable view.
+function motionTimer(documentRef,video,track,onMotion,getLive){
   const canvas=documentRef.createElement('canvas');
   canvas.width=24;canvas.height=18;
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   if(!ctx)return;
   let previous,last=-Infinity;
   return setInterval(()=>{
-    if(documentRef.hidden||track.muted||!ready(video))return;
+    if(documentRef.hidden||track.muted||!ready(video)){previous=null;return}
     let pixels;
     try{
       ctx.drawImage(video,0,0,24,18);
@@ -45,6 +46,7 @@ function motionTimer(documentRef,video,track,onMotion){
     }catch{return}
     const before=previous;
     previous=pixels;
+    getLive()?.compare(pixels);
     if(!before||Date.now()-last<3000)return;
     let changed=0,x=0,y=0;
     for(let i=0;i<pixels.length;i+=4){
@@ -55,7 +57,88 @@ function motionTimer(documentRef,video,track,onMotion){
   },360);
 }
 
-export function createEyes({onChange=()=>{},onMotion=()=>{},windowRef=window,documentRef=document}={}){
+function encode(canvas){
+  for(const quality of [.94,.89,.83,.77]){
+    const url=canvas.toDataURL('image/jpeg',quality);
+    if(url.startsWith('data:image/jpeg;base64,')&&url.length<=1500000)return url;
+  }
+  throw new Error('카메라 화면이 너무 커요.');
+}
+
+// Store a few seconds of the live stream as small, unencoded canvases.
+// Reuse them on iPad and never pass frames to storage or a network callback.
+function liveWindow(documentRef,video,track,onSceneChange){
+  const controller=new AbortController();
+  const frames=[];
+  let baseline,shifted=false;
+  function clear(){
+    for(const frame of frames)frame.canvas.width=frame.canvas.height=0;
+    frames.length=0;
+    baseline=null;
+    shifted=false;
+  }
+  function compare(pixels){
+    if(!baseline){baseline=pixels;return}
+    let changed=0;
+    for(let i=0;i<pixels.length;i+=4){
+      const diff=Math.abs(pixels[i]-baseline[i])+Math.abs(pixels[i+1]-baseline[i+1])+Math.abs(pixels[i+2]-baseline[i+2]);
+      if(diff>110)changed++;
+    }
+    if(changed<=24*18*.15){shifted=false;return}
+    if(!shifted){shifted=true;return}
+    baseline=pixels;
+    shifted=false;
+    onSceneChange();
+  }
+  function size(){
+    const scale=Math.min(1,768/Math.max(video.videoWidth,video.videoHeight));
+    const width=Math.max(1,Math.round(video.videoWidth*scale));
+    const height=Math.max(1,Math.round(video.videoHeight*scale));
+    const latest=frames.at(-1);
+    // Never mix orientations or draw old content after a suspended timer.
+    if(latest&&(latest.canvas.width!==width||latest.canvas.height!==height||Date.now()-latest.at>2000))clear();
+    return {width,height};
+  }
+  function sample(){
+    if(documentRef.hidden||track.muted||track.readyState==='ended'||!ready(video)){clear();return}
+    const {width,height}=size();
+    const canvas=frames.length===4?frames.shift().canvas:documentRef.createElement('canvas');
+    if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height}
+    try{
+      canvas.getContext('2d').drawImage(video,0,0,width,height);
+      frames.push({canvas,at:Date.now()});
+    }catch{canvas.width=canvas.height=0;clear()}
+  }
+  async function capture(){
+    await waitForFrame(video,controller.signal);
+    if(controller.signal.aborted||documentRef.hidden)throw cancelled();
+    if(track.muted||track.readyState==='ended'){
+      clear();
+      throw new Error('카메라 화면이 멈췄어요. 다시 켜 주세요.');
+    }
+    const {width,height}=size();
+    // A fresh view always comes last. Skip a nearly simultaneous timer
+    // sample; pad from the oldest available view when just starting.
+    const now=Date.now();
+    const views=frames.filter(f=>now-f.at>=450&&now-f.at<4000).slice(-3).map(f=>f.canvas);
+    views.push(video);
+    while(views.length<4)views.unshift(views[0]);
+    const sheet=documentRef.createElement('canvas');
+    sheet.width=width*2;sheet.height=height*2;
+    try{
+      const ctx=sheet.getContext('2d');
+      views.forEach((source,i)=>ctx.drawImage(source,(i%2)*width,Math.floor(i/2)*height,width,height));
+      return encode(sheet);
+    }catch{throw new Error('실시간 화면을 준비하지 못했어요. 다시 시도해 주세요.')}
+    finally{sheet.width=sheet.height=0}
+  }
+  track.addEventListener('mute',clear,{signal:controller.signal});
+  sample();
+  const timer=setInterval(sample,1000);
+  return {capture,compare,dispose(){controller.abort();clearInterval(timer);clear()}};
+}
+
+export function createEyes({onChange=()=>{},onMotion=()=>{},onSceneChange=()=>{},windowRef=window,documentRef=document}={}){
   let session,preview,facing='user';
   function attachPreview(node){
     if(preview)preview.srcObject=null;
@@ -67,6 +150,7 @@ export function createEyes({onChange=()=>{},onMotion=()=>{},windowRef=window,doc
   function stop(){
     const old=session;
     if(!old)return;
+    stopLive();
     session=null;
     old.controller.abort();
     clearInterval(old.timer);
@@ -111,7 +195,7 @@ export function createEyes({onChange=()=>{},onMotion=()=>{},windowRef=window,doc
       const actual=track.getSettings?.().facingMode;
       facing=['user','environment'].includes(actual)?actual:side;
       job.active=true;
-      job.timer=motionTimer(documentRef,video,track,onMotion);
+      job.timer=motionTimer(documentRef,video,track,onMotion,()=>job.live);
       attachPreview(preview);
       onChange({active:true,facing});
     }catch(error){
@@ -123,10 +207,24 @@ export function createEyes({onChange=()=>{},onMotion=()=>{},windowRef=window,doc
     }
   }
 
+  function startLive(){
+    if(!session?.active||documentRef.hidden)throw new Error('먼저 카메라를 켜 주세요.');
+    session.live??=liveWindow(documentRef,session.video,session.track,onSceneChange);
+  }
+  function stopLive(){
+    if(!session?.live)return;
+    session.live.dispose();
+    session.live=null;
+  }
+  async function captureLive(){
+    if(!session?.live)throw new Error('먼저 실시간 보기를 켜 주세요.');
+    return session.live.capture();
+  }
   function measure(){
     if(!session?.active||session.track.muted||session.track.readyState==='ended')throw Error('먼저 “아이패드에서만 봐”라고 말해 주세요.');
     return measureView(session.video,documentRef);
   }
+
   async function capture(){
     const job=session;
     if(!job?.active)throw new Error('먼저 카메라를 켜 주세요.');
@@ -141,13 +239,11 @@ export function createEyes({onChange=()=>{},onMotion=()=>{},windowRef=window,doc
     try{
       // Always encode the same source frame, independent of preview mirroring.
       canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height);
-      for(const quality of [.94,.89,.83]){
-        const url=canvas.toDataURL('image/jpeg',quality);
-        if(url.startsWith('data:image/jpeg;base64,')&&url.length<=1500000)return url;
-      }
+      return encode(canvas);
     }catch{/* Report a single recoverable camera error below. */}
     finally{canvas.width=canvas.height=0}
     throw new Error('화면 한 장을 준비하지 못했어요. 다시 시도해 주세요.');
   }
-  return {start,stop,measure,capture,attachPreview,get active(){return !!session?.active},get facing(){return facing}};
+  return {start,stop,measure,capture,startLive,stopLive,captureLive,attachPreview,
+    get live(){return !!session?.live},get active(){return !!session?.active},get facing(){return facing}};
 }

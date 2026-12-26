@@ -19,7 +19,7 @@ function video(){
 
 function setup(t){
   t.mock.timers.enable({apis:['Date','setTimeout','setInterval'],now:10000});
-  const env={camera:stream(),changes:[],motion:0,frames:[],videos:[],light:0,requests:[],samples:0};
+  const env={camera:stream(),changes:[],motion:0,scenes:0,frames:[],videos:[],light:0,requests:[],samples:0,canvases:[]};
   const windowRef=Object.assign(new EventTarget(),{
     isSecureContext:true,navigator:{mediaDevices:{
       async getUserMedia(options){env.requests.push(options);return env.camera},
@@ -34,8 +34,13 @@ function setup(t){
         return node;
       }
       assert.equal(tag,'canvas');
+      const views=[];
       const context={
-        drawImage(source){this.source=source},
+        drawImage(source,x,y,width,height){
+          this.source=source;
+          canvas.value=source.videoWidth?env.light:source.value;
+          views.push([canvas.value,x,y,width,height]);
+        },
         getImageData(x,y,w,h){
           env.samples++;
           const data=new Uint8ClampedArray(w*h*4);
@@ -46,13 +51,16 @@ function setup(t){
           return {data};
         },
       };
-      return {getContext:()=>context,toDataURL(type){
-        env.frames.push({type,width:this.width,height:this.height,source:context.source});
+      const canvas={getContext:()=>context,toDataURL(type){
+        env.frames.push({type,width:this.width,height:this.height,source:context.source,views});
         return 'data:'+type+';base64,'+(env.oversize?'A'.repeat(1500004):'/9j/2Q==');
       }};
+      env.canvases.push(canvas);
+      return canvas;
     },
   });
-  const eyes=createEyes({windowRef,documentRef,onChange:state=>env.changes.push(state),onMotion:()=>env.motion++});
+  const eyes=createEyes({windowRef,documentRef,onChange:state=>env.changes.push(state),
+    onMotion:()=>env.motion++,onSceneChange:()=>env.scenes++});
   t.after(()=>eyes.stop());
   return Object.assign(env,{eyes,documentRef,windowRef});
 }
@@ -230,4 +238,99 @@ test('a capture waiting on video readiness cannot outlive stop',async t=>{
   t.mock.timers.tick(6000);
   await outcome;
   assert.equal(frames.length,0);
+});
+
+test('live view samples locally, reuses four buffers and orders recent video before the latest view',async t=>{
+  const env=setup(t),{eyes,frames,canvases}=env;
+  assert.throws(()=>eyes.startLive(),/카메라/);
+  await eyes.start('environment');
+  await assert.rejects(eyes.captureLive(),/실시간/);
+  env.light=1;
+  eyes.startLive();
+  eyes.startLive();
+  assert.equal(eyes.live,true);
+  assert.equal(env.requests.length,1);
+  assert.equal(env.requests[0].audio,false);
+  const values=()=>frames.at(-1).views.map(view=>view[0]);
+  env.light=2;
+  assert.match(await eyes.captureLive(),/^data:image\/jpeg;base64,/);
+  assert.deepEqual(values(),[2,2,2,2]);
+  for(let i=3;i<=12;i++){
+    env.light=i;
+    t.mock.timers.tick(1000);
+  }
+  assert.equal(canvases.filter(c=>c.width>24).length,4);
+  assert.equal(frames.length,1);
+  env.light=13;
+  await eyes.captureLive();
+  assert.deepEqual(values(),[9,10,11,13]);
+  assert.deepEqual(frames.at(-1).views.map(v=>v.slice(1,3)),[[0,0],[768,0],[0,432],[768,432]]);
+  assert.equal(frames.at(-1).width,1536);
+  assert.equal(frames.at(-1).height,864);
+  t.mock.timers.tick(500);
+  await eyes.captureLive();
+  assert.deepEqual(values(),[10,11,12,13]);
+  Object.assign(env.videos[0],{videoWidth:1080,videoHeight:1920});
+  env.light=14;
+  await eyes.captureLive();
+  assert.deepEqual(values(),[14,14,14,14]);
+  assert.equal(frames.at(-1).width,864);
+  assert.equal(frames.at(-1).height,1536);
+  env.oversize=true;
+  await assert.rejects(eyes.captureLive(),/실시간/);
+  eyes.stopLive();
+  assert.ok(eyes.active&&!eyes.live);
+  t.mock.timers.tick(5000);
+  assert.equal(canvases.filter(c=>c.width>24).length,0);
+});
+
+test('a scene must persist for two motion samples to notify and no image is encoded',async t=>{
+  const env=setup(t);
+  await env.eyes.start();
+  env.eyes.startLive();
+  const tick=light=>{env.light=light;t.mock.timers.tick(360)};
+  tick(0);tick(220);tick(0);
+  assert.equal(env.scenes,0);
+  tick(200);tick(210);tick(204);tick(198);
+  assert.equal(env.scenes,1);
+  tick(15);tick(10);
+  assert.equal(env.scenes,2);
+  env.eyes.stopLive();
+  tick(230);tick(230);
+  assert.equal(env.scenes,2);
+  assert.equal(env.frames.length,0);
+});
+
+test('mute, stop, lens switch and hiding discard prior live samples and abort pending captures',async t=>{
+  const env=setup(t),{eyes,camera,documentRef,frames}=env;
+  const buffers=()=>env.canvases.filter(c=>c.width>24);
+  await eyes.start();
+  eyes.startLive();
+  t.mock.timers.tick(2000);
+  camera.track.muted=true;
+  camera.track.dispatchEvent(new Event('mute'));
+  assert.equal(buffers().length,0);
+  await assert.rejects(eyes.captureLive(),/멈췄어요/);
+  assert.equal(frames.length,0);
+  env.light=180;
+  camera.track.muted=false;
+  await eyes.captureLive();
+  assert.deepEqual(frames.at(-1).views.map(v=>v[0]),[180,180,180,180]);
+  env.videos[0].readyState=1;
+  const pending=assert.rejects(eyes.captureLive(),{name:'AbortError'});
+  eyes.stopLive();
+  await pending;
+  env.videos[0].readyState=3;
+  eyes.startLive();
+  env.camera=stream('environment');
+  await eyes.start('environment');
+  assert.ok(eyes.active&&!eyes.live);
+  assert.equal(buffers().length,0);
+  eyes.startLive();
+  documentRef.hidden=true;
+  documentRef.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(4000);
+  assert.ok(!eyes.active&&!eyes.live);
+  assert.equal(buffers().length,0);
+  assert.equal(frames.length,1);
 });

@@ -125,7 +125,9 @@
       <button type="button" id="reconnect" class="soft">지금 다시 연결</button>
     </div>
   </dialog>
-  <button id="eyeStatus" data-do="stopEyes" aria-label="카메라 끄기" hidden><span></span><i data-icon="X"></i></button>
+  <button id="eyeStatus" data-do="stopEyes" aria-label="카메라 끄기" hidden>
+    <video muted playsinline autoplay aria-hidden="true" hidden></video><span></span><i data-icon="X"></i>
+  </button>
   <button id="calendarAlert" hidden aria-live="polite"></button>
   <div id="toast" role="status" hidden></div>
 </body>

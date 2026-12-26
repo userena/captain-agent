@@ -81,7 +81,7 @@ export function createSpeech({ input, onListening, notify, onHear=()=>{}, langua
 
 // Listening is armed by a user gesture. Stop recognition before speaking or
 // dispatching anything, and ignore late results from an earlier utterance.
-export function createConversation({onText,onState,onFallback,onHear=()=>{},onStandby=()=>{},onSession=()=>{},language=()=> 'ko-KR',windowRef=window}) {
+export function createConversation({onText,onState,onFallback,onHear=()=>{},onStandby=()=>{},onSession=()=>{},onQuietStop=()=>{},keepListening=()=>false,language=()=> 'ko-KR',windowRef=window}) {
   let listening, enabled=false, timer, quiet=0, standby=false, shortEnds=0, hearingVoice=false;
   function release(mic){
     if(!mic||mic!==listening)return false;
@@ -117,7 +117,7 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
     // A browser repeatedly ending immediately is not usable. Avoid an endless restart loop.
     shortEnds=Date.now()-since<400?shortEnds+1:0;
     if(shortEnds>=3)return fallback('마이크가 바로 종료돼요. Safari의 마이크 권한과 음성 인식을 확인해 주세요.');
-    if(++quiet>=3&&!standby){standby=true;onStandby(true)}
+    if(++quiet>=3&&!standby&&!keepListening()){standby=true;onStandby(true)}
     resume(standby?700:450);
   }
   function listen(){
@@ -147,7 +147,12 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
         shortEnds=0;
         const command=stripWakeWord(text);
         if(/^(?:듣기\s*(?:멈춰|종료|그만)|그만\s*들어|대화\s*종료|잘\s*자|stop listening|end conversation|good night)[.!?~ ]*$/i.test(command))return stop();
-        if(standby&&command===text)return resume(400);
+        if(standby&&command===text){
+          // Let the user turn off an active camera without waking the
+          // assistant. Never send ambient speech to the command router.
+          onQuietStop(text);
+          return resume(400);
+        }
         if(standby)onStandby(false);
         standby=false;
         quiet=0;

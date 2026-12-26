@@ -259,7 +259,7 @@ test('one push per scan, cooldown survives restart, severity escalation alerts i
   assert.equal((await m.request()).events.length,4);
 });
 
-test('repeated collection outages are visible without exposing provider failures; recovery resets the streak',async t=>{
+test('a collection outage keeps one silent evidence record until recovery resets the streak',async t=>{
   let fail=true;
   const security=async()=>{if(fail)throw new Error('private token');return observation();};
   const {monitor:m,read,push,advance}=await fixture(t,{collectors:{security}});
@@ -268,16 +268,67 @@ test('repeated collection outages are visible without exposing provider failures
   advance(5*minute);
   await m.check();
   const state=await m.request();
+  assert.equal(state.events.length,1);
   assert.equal(state.events[0].key,'unavailable');
   assert.doesNotMatch(JSON.stringify(state),/private token/);
-  assert.equal(push.notify.mock.callCount(),1);
+  const {id}=state.events[0];
+  const evidence=await m.request({op:'download',id});
+  assert.equal(JSON.parse(evidence.content).event.key,'unavailable');
+  assert.doesNotMatch(evidence.content,/private token/);
+  assert.deepEqual(await m.request({op:'summary'}),{latest:null,unread:0});
+  assert.deepEqual(await m.home({op:'summary'}),{
+    enabled:true,covered:false,unread:0,server:false,database:false,critical:false,latest:null,
+  });
+  assert.equal(push.notify.mock.callCount(),0);
+  advance(31*minute);
+  await m.check();
+  assert.deepEqual((await m.request()).events,state.events);
   fail=false;
   await m.check();
   assert.equal(read().snapshots.security.misses,0);
   fail=true;
   advance(31*minute);
   await m.check();
+  assert.equal((await m.request()).events.length,1);
+  advance(5*minute);
+  await m.check();
+  assert.deepEqual((await m.request()).events.map(e=>e.key),['unavailable','unavailable']);
+  assert.deepEqual(await m.request({op:'download',id}),evidence);
+  assert.equal(push.notify.mock.callCount(),0);
+});
+
+test('a coverage gap never re-announces a real incident or hides later alerts',async t=>{
+  const security=async()=>{throw new Error('collector offline')};
+  let sample=point('health',1);
+  const performance=async()=>observation(sample);
+  const {monitor:m,advance,restart,push}=await fixture(t,{collectors:{security,performance}});
+  await m.check();
+  const [{id}]=(await m.request()).events;
+  const home=await m.home({op:'summary'});
+  assert.equal(home.unread,1);
+  assert.ok(home.critical&&home.server&&home.latest);
   assert.equal(push.notify.mock.callCount(),1);
+  advance(5*minute);
+  await m.check();
+  assert.deepEqual((await m.request()).events.map(e=>e.key),['unavailable','health']);
+  assert.deepEqual(await m.request({op:'summary'}),{latest:id,unread:1});
+  assert.deepEqual(await m.home({op:'summary'}),home);
+  assert.equal(push.notify.mock.callCount(),1);
+  advance(25*minute);
+  assert.deepEqual(await m.home({op:'summary'}),home);
+  advance(1);
+  const later=restart();
+  assert.deepEqual(await later.home({op:'summary'}),{...home,latest:null});
+  assert.deepEqual(await later.request({op:'summary'}),{latest:null,unread:1});
+  sample=point('cpu',90,epoch+30*minute+1);
+  await later.check();
+  const [fresh]=(await later.request()).events;
+  assert.equal(fresh.key,'cpu');
+  assert.deepEqual(await later.request({op:'summary'}),{latest:fresh.id,unread:2});
+  const next=await later.home({op:'summary'});
+  assert.equal(next.unread,2);
+  assert.ok(next.latest&&next.latest!==home.latest);
+  assert.equal(push.notify.mock.callCount(),2);
 });
 
 test('subscription routes require a secure client and delivery or persistence errors are reported',async t=>{

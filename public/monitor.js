@@ -117,14 +117,14 @@ export function createAlerts({api,getState,modal,notify,respond,safe,svg,row,sav
   function render(data){
     const {sources,signals,events}=data;
     const failed=sources.filter(s=>!s.ok).length;
-    const unread=events.filter(e=>!e.ack).length;
+    const unread=events.filter(e=>!e.ack&&e.key!=='unavailable').length;
     badge(unread);
     const latest=events[0]?.id;
-    mark(latest);
+    mark(events.find(e=>e.key!=='unavailable')?.id);
     const controls=`<div class="turnLinks"><button class="soft" id="runCheck" ${!data.enabled||data.checking?'disabled':''}>${svg('RefreshCw')}지금 점검</button>
       ${getState().owner?`<button class="soft" id="toggleChecks">감시 ${data.enabled?'끄기':'켜기'}</button>`:''}</div>`;
     const eventRows=events.map((event,i)=>`<article class="studioCard warning" data-importance="${event.level==='critical'?'critical':'warn'}">
-      <small>${event.ack?'확인함':event.level==='critical'?'우선 확인':'주의'} · ${date(event.detected)}</small>
+      <small>${event.key==='unavailable'?'수집 기록':event.ack?'확인함':event.level==='critical'?'우선 확인':'주의'} · ${date(event.detected)}</small>
       <strong>${safe(event.label)}</strong><p>${safe(event.target)} · ${date(event.at)} 관측</p>
       <p>${safe(event.detail)}</p>
       ${event.sha256?`<details><summary>증거 파일 · SHA-256</summary><code>${safe(event.sha256)}</code><button class="soft" data-download="${i}">${svg('Download')}JSON 저장</button></details>`:'<b>증거 파일 저장 실패</b>'}
@@ -137,7 +137,7 @@ export function createAlerts({api,getState,modal,notify,respond,safe,svg,row,sav
       ${controls}
       <p>노트북에서 Captain Agent가 실행되는 동안 5분마다 저장 공간을 확인해요. AWS를 연결하면 5분마다 서버와 보안을, 1시간마다 비용을 확인해요. 비용 이상 탐지는 최대 24시간 늦을 수 있어요.</p>
       ${data.awsSetup?'<p>'+safe(data.awsSetup)+'</p>':''}
-      ${events.length?`<h3>이상 징후</h3><p>승인한 변경이나 정상 방문도 원인일 수 있어요. 공격 여부는 원본 로그에서 확인하세요.</p><div class="alertLog">${eventRows}</div>`:''}
+      ${events.length?`<h3>감시 기록</h3><p>자료를 가져오지 못한 기간은 상태를 알 수 없어요. 수집 실패는 여기만 기록하고 음성·푸시 알림을 보내지 않아요.</p><div class="alertLog">${eventRows}</div>`:''}
       <details ${failed?'open':''}><summary>수집 범위와 제한 · ${sources.length}개</summary>
         ${sources.map(s=>`<div class="record"><strong>${safe(s.name)} · ${s.ok?'조회됨':'확인 필요'}</strong><p>${safe(s.detail)}</p></div>`).join('')||'<p>수집 결과가 아직 없어요.</p>'}</details>
       <details><summary>관측한 지표 · ${signals.length}개</summary>

@@ -5,7 +5,7 @@ import {deviceCalendar,calendarIntent} from './calendar-core.js';
 import {createVoiceControls} from './voice-controls.js';
 import {spokenReply} from './spoken-reply.js';
 import {deviceIntent,probeLocalSpeech,reading} from './device-senses.js';
-import {createSight,sightIntent} from './sight.js';
+import {createSight,sightIntent,liveQuestion} from './sight.js';
 import {stripWakeWord,wakeAnswer} from './wake-word.mjs';
 import {createRoutinesPanel} from './routines.js';
 import {createCalendarPanel} from './calendar.js';
@@ -92,10 +92,14 @@ let voiceTurn=0,screenOnce=false,screenTimeout;
 const waitingForPC=[];
 const talk=createConversation({
   language:()=>locale,
+  keepListening:()=>sight.live,
   onHear:()=>avatar.react('hear'),
   onStandby(on){$('#stage').classList.toggle('wakeOnly',on)},
+  onQuietStop(text){
+    if(sight.active&&sightIntent(text,true)==='off'){sight.stop();notify('카메라를 껐어요.')}
+  },
   onSession(active){
-    if(!active){voiceTurn++;waitingForPC.length=0;screenOnce=false;clearTimeout(screenTimeout)}
+    if(!active){sight.cancelStart();voiceTurn++;waitingForPC.length=0;screenOnce=false;clearTimeout(screenTimeout)}
     const mic=$('#mic'),en=locale==='en-US';
     mic.innerHTML=svg(active?'MicOff':'Mic');
     mic.classList.toggle('listening',active);
@@ -146,6 +150,7 @@ const talk=createConversation({
       if(phrase.startsWith('설정'))settings();
       return;
     }
+    if(sight.live&&deviceIntent(text)!=='command'&&liveQuestion(text))return visualTurn(text,false,'live');
     if(busy){
       waitingForPC.push({text,turn:voiceTurn});
       avatar.set('thinking');
@@ -201,13 +206,26 @@ const recorder=createScreenRecorder({api,modal,notify,button,safe,close,onText(t
 }});
 const sight=createSight({modal,button,notify,avatar,setup:()=>voiceControls.setup(),
   stopReading:()=>avatar.stop(),ask:text=>submit({text},false,undefined,true),
-  listen:()=>{focusCaptain();$('#character').click()},
+  listen:()=>{
+    focusCaptain();$('#character').click();
+    if(talk.active)cameraAction('실시간 보기');
+  },
+  ready:()=>!busy&&!offline.open&&!!state,
+  analyse:async(data,signal)=>(await api('vision',data,signal)).reply,
   observe(){
     if(busy||offline.open||document.hidden||$('#stage').dataset.mood==='speaking'||
       (talk.active?!talk.pauseForReply():$('#mic').classList.contains('listening')))return false;
     void submit({text:'지금 카메라에 보이는 장면을 짧게 한 문장으로 설명해 줘.'},false,voiceTurn,true);
     return true;
   }});
+function visualTurn(text,typed,mode){
+  if(busy){
+    if(!typed&&talk.active&&sight.live)waitingForPC.push({text,turn:voiceTurn,visual:'live'});
+    else{notify('앞선 요청을 마친 뒤 다시 물어봐 주세요.');talk.resume()}
+    return;
+  }
+  void submit({text},typed,typed?undefined:voiceTurn,mode);
+}
 function cameraAction(text,typed=false){
   const local=deviceIntent(text);
   if(local==='command')return false;
@@ -231,15 +249,19 @@ function cameraAction(text,typed=false){
     else try{say(reading(sight.measure()))}catch(error){say(error.message)}
     return true;
   }
-  const intent=sightIntent(text);
+  const intent=sightIntent(text,sight.active);
   if(sight.deviceOnly&&intent&&intent!=='off'){respond(text,'기기 안에서만 보고 있어요. 색이나 밝기를 물어보거나 “카메라 꺼”라고 말해 주세요.',{transient:true});return true}
-  if(!intent)return false;
-  if(intent==='see'&&sight.active){
-    if(busy){notify('앞선 요청을 마친 뒤 다시 물어봐 주세요.');talk.resume();return true}
-    void submit({text},typed,typed?undefined:voiceTurn,true);
+  if(!intent){
+    if(!typed||!sight.live||!liveQuestion(text))return false;
+    visualTurn(text,true,'live');return true;
+  }
+  if(intent==='see'&&window.isSecureContext){
+    visualTurn(text,typed,'camera');
   }else{
     if(typed)draft('');
-    sight.control(intent,text).catch(error=>notify(error.message)).finally(()=>{
+    sight.control(intent,text).catch(error=>{
+      if(error.name!=='AbortError')notify(error.message);
+    }).finally(()=>{
       if(!sheet.open&&!document.hidden)talk.resume();
     });
   }
@@ -427,9 +449,22 @@ async function submit(request,clear=false,spokenTurn,visual=false){
       result=await api('vision',{...payload,frame:image,reviewView:true},signal);
       if(signal.aborted)throw new DOMException('카메라를 껐어요.','AbortError');
     }else if(visual){
-      const {image,signal}=await sight.frame();
-      result=await api('vision',{...payload,frame:image},signal);
+      if(visual==='camera'){
+        const start=sight.live||/카메라|camera/i.test(request.text);
+        await sight.prepare(request.text);
+        if(interrupted())return;
+        if(start&&!/한\s*(?:장|번)만|just once/i.test(request.text))sight.startLive();
+      }
+      if(visual==='live'&&!sight.live)throw new DOMException('실시간 대화를 종료했어요.','AbortError');
+      const {image,signal,scene}=await sight.frame(visual===true?undefined:request.text);
+      if(interrupted())return;
+      const hint=/[가-힣]/.test(request.text)?
+        '사진에서 질문에 답해 줘. 구체적인 질문이 없으면 눈앞의 물건과 주변을 짧게 설명해 줘.':
+        'Answer from this photo. If there is no specific question, briefly describe the objects and surroundings.';
+      const text=(request.text+'\n'+hint).slice(0,1400);
+      result=await api('vision',scene?{text:scene.text,frame:image}:{...payload,text,frame:image},signal);
       if(signal.aborted)throw new DOMException('카메라를 껐어요.','AbortError');
+      if(!interrupted())scene?.remember(result.reply);
     }else result=await api('command',payload);
     if(interrupted()){
       if(clear&&input.value.trim()===request.text)draft('');
@@ -465,7 +500,7 @@ async function submit(request,clear=false,spokenTurn,visual=false){
     busy=false;$('#send').disabled=false;
     if(!talk.active||document.hidden||offline.open||sheet.open)waitingForPC.length=0;
     const next=waitingForPC.shift();
-    if(next)void submit({text:next.text},false,next.turn);
+    if(next)void submit({text:next.text},false,next.turn,next.visual);
   }
 }
 const control=(id,action,text,value)=>submit({route:'device',id,action,text,value});
@@ -935,6 +970,7 @@ async function act(el){
   if(action==='reveal'){if(held){held=false;return}return reveal()}
   if(action==='hello'){
     if(sheet.open||offline.open||document.hidden)return;
+    sight.cancelStart();
     voiceTurn++;
     caption('');
     if(!talk.listening){

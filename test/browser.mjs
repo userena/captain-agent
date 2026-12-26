@@ -40,6 +40,9 @@ try {
   await page.addInitScript(()=>{
     Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async constraints=>{
       if(constraints.audio!==false)throw new Error('Unexpected audio input');
+      (window.cameraStarts??=[]).push(constraints.video.facingMode.ideal);
+      if(window.denyCamera)throw new DOMException('blocked','NotAllowedError');
+      if(window.holdPermission)await new Promise(resolve=>window.grantCamera=resolve);
       const c=document.createElement('canvas');
       c.width=320;c.height=240;
       const paint=()=>{const ctx=c.getContext('2d');ctx.fillStyle='#1222ff';ctx.fillRect(0,0,320,240)};
@@ -91,28 +94,86 @@ try {
   await click('팡팡이와 음성 대화');
   assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
   const speak=async text=>page.evaluate(t=>{const r=[{transcript:t}];r.isFinal=true;window.mic.onresult({results:[r]})},text);
+  // Visual context stays out of the ordinary text / Dot conversation.
   await speak('팡팡아, 이번 주말에 뭐 할까?');
   await page.waitForFunction(()=>window.spoken==='저랑 이야기해요.');
   assert.equal(await $('#sheet').isVisible(),false);
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  const listening=()=>page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
   await speak('팡팡아, 카메라 켜 줘');
-  await click('전면 켜기');
-  await $('#eyeVideo').waitFor();
+  await $('#eyeStatus video').waitFor();
+  assert.match(await $('#eyeStatus').innerText(),/실시간 대화/);
+  assert.equal(await $('#sheet').isVisible(),false);
+  assert.deepEqual(await page.evaluate(()=>window.cameraStarts),['environment']);
   assert.equal(chats.length,1);
   assert.equal(chats[0].image,undefined);
-  await click('닫기');
-  await $('#character').tap();
-  await speak('지금 뭐가 보여?');
+  await listening();
+  await speak('봐 줘');
   await page.waitForFunction(()=>window.spoken==='파란색이 보여요.');
   assert.equal(chats.length,2);
   assert.equal(chats[1].image,true);
   assert.match(chats[0].conversation,/^[a-f0-9]{32}$/);
-  assert.equal(chats[0].conversation,chats[1].conversation);
+  assert.equal(chats[1].conversation,undefined);
+  assert.match(chats[1].text,/2×2/);
+  assert.match(chats[1].text,/봐 줘/);
   assert.ok(await page.evaluate(()=>!JSON.stringify(localStorage).includes('image/jpeg')));
-  await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
+  await listening();
+  for(let i=0;i<3;i++){
+    await page.waitForTimeout(510);
+    await page.evaluate(()=>window.mic.onerror({error:'no-speech'}));
+    await listening();
+  }
+  assert.equal(await $('#stage.wakeOnly').count(),0);
+  const seenBefore=chats.length;
+  await speak('아까랑 뭐가 달라졌어?');
+  await listening();
+  assert.equal(chats.length,seenBefore+1);
+  assert.equal(chats.at(-1).image,true);
+  assert.match(chats.at(-1).text,/아까랑/);
+  assert.match(chats.at(-1).text,/파란색이 보여요/);
+  assert.deepEqual(await page.evaluate(()=>window.cameraStarts),['environment']);
   await speak('카메라 꺼 줘');
   await $('#eyeStatus').waitFor({state:'hidden'});
   assert.equal(await page.evaluate(()=>window.fakeCamera.readyState),'ended');
+  // A cold start must both open and describe, without opening the settings
+  // sheet or waiting for another tap. Reuse the same stream on follow-up.
+  for(const phrase of ['아이패드 카메라 켜고 이거 좀 봐 줄래?', '카메라']){
+    await listening();
+    await page.evaluate(()=>window.spoken='');
+    const before=chats.length;
+    await speak(phrase);
+    await page.waitForFunction(()=>window.spoken==='파란색이 보여요.');
+    assert.equal(chats.length,before+1);
+    assert.ok(chats.at(-1).text.includes(phrase)&&chats.at(-1).image);
+    assert.equal(await $('#sheet').isVisible(),false);
+    assert.equal(await page.evaluate(()=>window.cameraStarts.at(-1)),'environment');
+    await listening();
+    await speak('그만 봐');
+    await $('#eyeStatus').waitFor({state:'hidden'});
+    assert.equal(await page.evaluate(()=>window.fakeCamera.readyState),'ended');
+  }
+  assert.equal(await page.evaluate(()=>window.cameraStarts.length),3);
+  const seen=chats.length;
+  await listening();
+  await page.evaluate(()=>window.denyCamera=true);
+  await speak('카메라');
+  await page.waitForFunction(()=>window.spoken?.includes('카메라 권한'));
+  await listening();
+  await page.evaluate(()=>{window.denyCamera=false;window.holdPermission=true;window.fakeCamera=null});
+  await speak('카메라');
+  await page.waitForFunction(()=>!!window.grantCamera);
+  await $('#eyeStatus').tap();
+  await page.evaluate(()=>{window.holdPermission=false;window.grantCamera()});
+  await page.waitForFunction(()=>window.fakeCamera?.readyState==='ended');
+  await listening();
+  assert.equal(chats.length,seen);
+  // The camera panel remains available through an explicit settings request.
+  await speak('카메라 설정');
+  await click('전면 켜기');
+  await $('#eyeVideo').waitFor();
+  await click('닫기');
+  await page.waitForFunction(()=>document.querySelector('#eyeStatus video').srcObject?.active);
+  await $('#character').tap();
   await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
   await page.evaluate(()=>window.mic.onspeechstart());
   assert.equal(await $('#stage').getAttribute('data-gesture'),'hear');
@@ -135,6 +196,14 @@ try {
     await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
   }
   assert.ok(await $('#stage.wakeOnly').count());
+  assert.equal(await $('#eyeStatus').isVisible(),true);
+  await speak('그만 봐');
+  await $('#eyeStatus').waitFor({state:'hidden'});
+  await listening();
+  await speak('카메라');
+  await listening();
+  assert.equal(await $('#eyeStatus').isVisible(),false);
+  assert.equal(chats.length,seen);
   await $('#character').tap();
   assert.equal(await $('#stage.wakeOnly').count(),0);
   assert.equal(await $('#stage').getAttribute('data-mood'),'listening');
@@ -291,9 +360,12 @@ try {
   await click('명령 복사');
   await page.getByText(/복사했어요/).waitFor();
   await click('닫기');
+  // The current tab polls every four seconds. Close it before the reply
+  // arrives so only the reopened app can consume the pending receipt.
+  await page.goto('about:blank');
   await writeFile(answerFile,'테스트용 답장이 도착했어요.',{flag:'wx'});
   try{
-    await page.reload();
+    await page.goto(origin);
     await page.waitForFunction(()=>window.spoken==='테스트용 답장이 도착했어요.');
     await reveal();
     await page.getByText('테스트용 답장이 도착했어요.',{exact:true}).waitFor();
