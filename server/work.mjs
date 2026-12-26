@@ -103,6 +103,19 @@ async function changes(root, records) {
   return { files, fingerprints, omitted };
 }
 
+export function captainGit(root) {
+  return gitFor(runCLI, root);
+}
+
+export async function captainSelection(root, git, message) {
+  if (!clean(message) || !message.trim() || message.length > 160 || sensitiveText.test(message)) {
+    throw Error('커밋 제목에 민감한 내용을 넣지 마세요.');
+  }
+  const records = (await git(['status','--porcelain=v2','-z','--no-renames','--untracked-files=all'])).split('\0');
+  const {files} = await changes(root, records);
+  return files.filter(entry=>entry.status!=='삭제').map(entry=>entry.name);
+}
+
 function gitFor(run, root) {
   return (args, env) => run('git', ['--literal-pathspecs', '-C', root,
     '-c', 'core.fsmonitor=false', '-c', 'http.followRedirects=false',
