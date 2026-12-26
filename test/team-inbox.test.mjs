@@ -86,6 +86,43 @@ test('Dot directs one approved Captain change and the tablet recalls delivery ra
   await tick();
   assert.match(inbox.collect([other.receipt],'tablet',{replies:{}}).replies[other.receipt],/시작하지 않았어요/);
 });
+test('automatic home access needs one exact PC approval, a Dot direction and same-caller delivery',async()=>{
+  const task='캡틴 앱에서 음성 버튼을 고쳐 줘';
+  const caller='guest:192.168.0.3',inbox=createTeamInbox(),jobs=[],steps=[];
+  const yes=async()=>'[진행] 상태를 확인해요.';
+  const service=createDotPipeline({pipeline:assert.fail,verify:async()=>({ok:true,passed:12,failed:0}),single:yes,finish:yes});
+  const child='e'.repeat(32);
+  const ctx={caller,guest:true,secure:true,conversation:'d'.repeat(32),allowed:async()=>true,
+    review:async({text,target})=>{
+      assert.equal(target,'operation');
+      assert.ok(text.endsWith(task)&&text.includes('공개 GitHub')&&text.includes('Dot'));
+      steps.push('approved');
+      return true;
+    },
+    direct:async()=>{steps.push('directed');return {name:'검증 설계',roles:['A','B']}},
+    implement:async value=>{jobs.push(value);return {type:'queued',receipt:child,reply:'대기 중'}},
+    deferTeam:run=>inbox.defer(caller,run)};
+  for(const change of [{secure:false},{caller:'unpaired'},{conversation:''},{direct:null},{deferTeam:null},{review:null}]){
+    await assert.rejects(service.command(task,{...ctx,...change}));
+  }
+  const denied=await service.command(task,{...ctx,review:async()=>false});
+  assert.match(denied.reply,/승인되지/);
+  assert.deepEqual(jobs,[]);
+  assert.deepEqual(steps,[]);
+  const ticket=await service.command(task,ctx);
+  assert.equal(ticket.development,true);
+  await tick();
+  assert.deepEqual(steps,['approved','directed']);
+  assert.deepEqual(jobs,[task]);
+  const id=ticket.receipt;
+  const fetch=async(ids,who)=>{
+    if(ids.includes(child))assert.equal(who,caller);
+    return {replies:ids.includes(child)?{[child]:'통과했어요.'}:{}};
+  };
+  assert.deepEqual(await inbox.guestReplies([id],'guest:192.168.0.4',fetch),{replies:{}});
+  assert.deepEqual(await inbox.guestReplies([id],caller,fetch),{replies:{[id]:'통과했어요.'}});
+  assert.deepEqual(jobs,[task]);
+});
 test('one spoken clarification is enough even when a reviewer adds an explanation',async()=>{
   const {decideTeam}=await import('../server/pang-decision.mjs');
   const vote={vote:'진행',note:'좋아요.'};

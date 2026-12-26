@@ -128,10 +128,10 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
     const parsed=recognize(text);
     if(!parsed||view!==undefined&&parsed.op!=='team')return;
     if(!secure||!await allowed())throw Error('PC 또는 연결된 HTTPS에서 실행하세요.');
-    // Automatic home access can only ask for a reviewed, text-only team opinion.
-    // No inspection of saved work, sign-in, shell, deployment or device controls.
     if(guest){
-      if(!/^[a-f0-9]{32}$/.test(conversation)||!['team','last'].includes(parsed.op))
+      const development=parsed.op==='develop'&&typeof direct==='function'&&typeof implement==='function'&&
+        typeof deferTeam==='function'&&typeof review==='function'&&typeof caller==='string'&&caller.startsWith('guest:');
+      if(!/^[a-f0-9]{32}$/.test(conversation)||(!development&&!['team','last'].includes(parsed.op)))
         throw Error('이 작업은 노트북에서 아이패드를 페어링한 뒤 요청해 주세요.');
       scope='preview:'+caller+':'+conversation;
     }
@@ -176,6 +176,7 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
         ]);
         const verification=autoCheck?checkSummary(checks):undefined;
         if(!await allowed()||signal?.aborted)throw Error();
+        if(develop&&directed&&!plan)return answer('닷의 검토 방향을 확인하지 못해서 구현은 시작하지 않았어요. 연결 상태를 확인해 주세요.');
         const direction=plan?'Dot 지휘 · '+plan.name:directed?'Dot 응답 미확인 · 캡틴 기본 분담':'';
         // Only coalesce quota checks within the same reviewed request.
         let checked;
@@ -186,7 +187,6 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
           team?team.report:['loginGoogle','loginAgy'].includes(op)?await signIn(op):op==='login'?await accounts():['agy','gemini'].includes(op)?(op==='gemini'&&viaAgy?'Gemini (Antigravity 경유) · '+await single('gemini-usage',task,signal):await single(op,task,signal)):
           summarize(await pipeline(op,{task,signal,onStage:()=>{}}));
         if(!await allowed()||signal?.aborted)throw Error();
-        if(develop&&directed&&!plan)return answer('닷의 검토 방향을 확인하지 못해서 구현은 시작하지 않았어요. 연결 상태를 확인해 주세요.');
         if(develop&&team.decision.proceed){
           const job=await implement(task);
           const status='세 의견이 일치하고 사전 검사를 통과했어요. '+job.reply;
@@ -209,7 +209,7 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
           try{return await execute()}finally{running=false}
         });
         queued=true;
-        if(develop)return {...receipt,reply:'먼저 팀이 살펴볼게요. 수정과 검사, 깃허브 반영이 어디까지 됐는지 알려 드릴게요.'};
+        if(develop)return {...receipt,development:true,reply:'먼저 팀이 살펴볼게요. 수정과 검사, 깃허브 반영이 어디까지 됐는지 알려 드릴게요.'};
         return cross?{...receipt,reply:'등록한 휴대폰의 클로드 검토에서 두 차례 답을 전달해 주세요. 각 차례는 2분 30초 동안 열려요.'}:receipt;
       }
       return await execute();

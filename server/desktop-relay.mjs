@@ -137,7 +137,7 @@ export function createDesktopRelay({queue,read=readReply,now=Date.now,health}){
       queued={uncertain:true};
     }
     await check();
-    issued.set(receipt,{caller,end:now()+lifetime});
+    issued.set(receipt,{caller,end:now()+(target==='development'?30*60_000:lifetime)});
     if(screen)health?.watch(receipt);
     if(queued?.uncertain)return {type:'queued',receipt,resumeUnconfirmed:true,
       reply:'전달 확인이 늦어지고 있어요. 중복 전송 없이 도착하는 답장을 기다릴게요.'};

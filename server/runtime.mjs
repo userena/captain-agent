@@ -289,7 +289,11 @@ export function createRuntime({
       return result;
     }
     const direct=cli&&selected.thread&&selected.dotUrl?directorFor({desktop,dotUrl:selected.dotUrl,caller,allowed,signal:cancel}):undefined;
-    const implement=!guest&&(local||secure)&&cli&&selected.thread?task=>relay('development',task):undefined;
+    // Only the reviewed pipeline holds this callback. A browser handoff cannot select this target.
+    const implement=(local||secure)&&cli&&selected.thread?async task=>{
+      if(!await allowed())throw Error(homeError);
+      return desktop.send({target:'development',text:task,caller,authorized:allowed});
+    }:undefined;
     return assistant({voiceDot:selected.dotUrl?voiceDot:undefined,orchestrate:(text,id,view)=>dotPipeline.command(text,{allowed,caller,view,deferTeam,scope:scope(id),review,signal:cancel,secure:local||secure,guest,conversation:id,direct,implement}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {

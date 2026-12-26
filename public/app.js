@@ -397,19 +397,19 @@ async function readState(quiet,signal) {
     else if(!quiet&&!offline.open)notify(e.message);
   }
 }
-function log(text,reply,receipt){
-  const entry={text,reply,at:Date.now(),receipt};
+function log(text,reply,receipt,development){
+  const entry={text,reply,at:Date.now(),receipt,...(development===true&&receipt?{development:true}:{})};
   history=[entry,...history.filter(x=>!receipt||x.receipt!==receipt)].slice(0,40);
   save('history',history);
 }
 function audioReceipt(id,audio){
   if(id)void api('voice-check',{id,audio}).catch(()=>{});
 }
-function respond(text,reply,{error=false,receipt,read=true,motion,voiceCheck,transient=false}={}){
+function respond(text,reply,{error=false,receipt,development,read=true,motion,voiceCheck,transient=false}={}){
   $('#question').textContent=text;
   $('#answer').textContent=reply;
   $('#response').hidden=false;
-  if(!transient)log(text,reply,receipt);
+  if(!transient)log(text,reply,receipt,development);
   avatar.set(error?'error':'happy');
   if(motion)avatar.react(motion);
   if(voice&&read){
@@ -471,7 +471,7 @@ async function submit(request,clear=false,spokenTurn,visual=false){
       // Never open a confirmation or speak over the new utterance.
       const reply=result.reply||'추가 확인이 필요한 요청이에요. 진행하려면 다시 말씀해 주세요.';
       audioReceipt(result.voiceCheck,'interrupted');
-      log(request.text,reply,result.receipt);
+      log(request.text,reply,result.receipt,result.development);
       if(!result.reply&&!document.hidden)(solo()?caption:notify)(reply);
       if(result.type==='action')refresh(true);
       return;
@@ -488,7 +488,7 @@ async function submit(request,clear=false,spokenTurn,visual=false){
       delegate(result.text,result.target);
     } else {
       if(clear&&input.value.trim()===request.text)draft('');
-      respond(request.text,result.reply,{receipt:result.receipt,motion:result.motion,voiceCheck:result.voiceCheck});
+      respond(request.text,result.reply,{receipt:result.receipt,development:result.development,motion:result.motion,voiceCheck:result.voiceCheck});
       if(result.type==='action')refresh(true);
     }
   }catch(e){
@@ -972,7 +972,7 @@ async function checkReplies(){
   if(!state||offline.open||document.hidden||polling)return;
   inbox.playNext();
   const guest=state.paired===false;
-  const pending=history.filter(h=>h.receipt&&(!guest||Date.now()-h.at<600000));
+  const pending=history.filter(h=>h.receipt&&(!guest||Date.now()-h.at<(h.development?40*60_000:600000)));
   if(!pending.length)return;
   polling=true;
   try{

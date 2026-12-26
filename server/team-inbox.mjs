@@ -48,6 +48,14 @@ export function createTeamInbox(now=Date.now){
     delete item.delivered;
     return null;
   }
+  async function guestReplies(ids,caller,read){
+    const base=await read(ids,caller);
+    for(const id of new Set(ids)){
+      if(!jobs.get(id)?.child)continue;
+      await lookup(id,caller,async child=>(await read([child],caller)).replies[child]);
+    }
+    return collect(ids,caller,base);
+  }
   function collect(ids,caller,{replies}){
     prune();
     const traces={};
@@ -59,5 +67,5 @@ export function createTeamInbox(now=Date.now){
     }
     return Object.keys(traces).length?{replies,traces}:{replies};
   }
-  return {defer,collect,lookup};
+  return {defer,collect,lookup,guestReplies};
 }

@@ -298,7 +298,7 @@ export function handler({network, voiceCheck, verifyHome, access, getService, mo
         }
         case '/api/task-replies':
           if(!guest||!taskReplies)return fail(403,privateAction);
-          return reply(200,teams.collect(data.ids,caller,await taskReplies(data.ids,caller)));
+          return reply(200,await teams.guestReplies(data.ids,caller,taskReplies));
         case '/api/draft':
           if (typeof data.text !== 'string' || data.text.length>1400 || !data.text.trim()) return fail(400,'내용을 확인해 주세요.');
           await prepareReplies();
