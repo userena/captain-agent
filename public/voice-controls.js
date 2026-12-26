@@ -8,6 +8,8 @@ export const dotCallIntent=text=>/^(?:(?:닷|도트|팡팡이)(?:이?랑|하고|
 const dotLink='<a class="btn primary" data-dot-call href="https://chatgpt.com/dots" target="_blank" rel="noopener noreferrer">팡팡이와 통화 <span aria-hidden="true">↗</span></a>';
 const dotHint='ChatGPT에서 팡팡이의 전화 버튼을 눌러 주세요.';
 
+export const dotWakeIntent=text=>/^팡[ \t]*팡[ \t]*(?:아|이[ \t]*야)[ \t,，、~～!！?？.。…]*$/u.test(text.trim());
+
 const shortcutName='팡팡이 통화';
 const callShortcut='shortcuts://run-shortcut?name='+encodeURIComponent(shortcutName);
 const dotEntry='https://chatgpt.com/dots';
@@ -31,7 +33,7 @@ export function installDotCalls({release,svg,pref}){
   replay.setAttribute('aria-label','닷 통화에 답변 가져가기');
   replay.innerHTML=svg('ArrowUpRight');
   document.addEventListener('click',event=>{
-    if(event.target.closest('a[data-dot-call],a[href="shortcuts://create-shortcut"]'))release();
+    if(event.target.closest('a[data-dot-call],a[href^="shortcuts://"]'))release();
   },true);
 }
 
@@ -39,6 +41,24 @@ export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,sa
   const sheet=document.querySelector('#sheet');
   const ids={'ko-KR':'koChoice','en-US':'enChoice'};
   const providers=['ko-KR','en-US'];
+  function callOnWake(text){
+    if(!dotCalls||!dotWakeIntent(text)||document.hidden||sheet.open||
+      pref('dot.shortcut',false)!==true||pref('dot.wake',false)!==true)return false;
+    const link=document.querySelector('#dotCallBar a[data-dot-call]');
+    if(!link||link.href!==callShortcut)return false;
+    // A speech result has no guaranteed user activation. Never retry on return.
+    const events=new AbortController();
+    const cancel=()=>{clearTimeout(timer);events.abort()};
+    const timer=setTimeout(()=>{
+      cancel();
+      if(!document.hidden&&!sheet.open)notify('통화가 열리지 않으면 아래 ‘팡팡이와 통화’를 눌러 주세요.');
+    },1800);
+    for(const name of ['visibilitychange','pagehide','pointerdown','keydown']){
+      window.addEventListener(name,cancel,{capture:true,signal:events.signal});
+    }
+    link.click();
+    return true;
+  }
   function dotCall(reply){
     modal('팡팡이와 통화',`
       <p>닷에 설정한 목소리로 대화해요. <span data-dot-hint>${dotHint}</span></p>
@@ -49,24 +69,52 @@ export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,sa
       </section>`:''}
       ${dotLink}
       <section class="voiceCard">
-        <strong>한 번 눌러 통화하기</strong>
-        <p>아이패드 단축어 앱에서 ChatGPT의 ‘Call Dot’ 동작을 선택하고 ‘실행 시 열기’를 켜 두세요. 이름을 ‘${shortcutName}’로 저장한 뒤 아래에서 켜 주세요.</p>
-        <a class="btn soft" href="shortcuts://create-shortcut" rel="noreferrer">단축어 만들기 ↗</a>
-        <label class="callToggle"><input type="checkbox" id="useCallShortcut" ${pref('dot.shortcut',false)===true?'checked':''}>‘${shortcutName}’ 단축어 사용</label>
-        <small>이 아이패드에 선택을 기억해요. 동작이 보이지 않거나 통화가 안 되면 이 설정을 꺼 주세요.</small>
+        <strong>“팡팡아” 하고 부르기</strong>
+        <details ${pref('dot.shortcut',false)===true?'':'open'}>
+          <summary>1. 닷 통화 단축어 만들기</summary>
+          <div class="stack">
+            <p>새 단축어에서 ChatGPT의 <b>Open your dot</b>을 찾아 팡팡이를 선택하고 <b>Mode → Call</b>로 바꿔요. 이름은 ‘${shortcutName}’로 저장하세요.</p>
+            <button type="button" class="soft" id="copyCallName">‘${shortcutName}’ 이름 복사</button>
+            <a class="btn soft" href="shortcuts://create-shortcut" rel="noreferrer">새 단축어 편집기 열기 ↗</a>
+            <small>동작이 안 보이면 최신 ChatGPT 앱에서 팡팡이가 있는 계정으로 로그인했는지 확인하세요.</small>
+          </div>
+        </details>
+        <a class="btn soft" id="testCallShortcut" href="${callShortcut}" rel="noreferrer">저장한 단축어로 시험 통화 ↗</a>
+        <p>2. 아이패드 설정 → 손쉬운 사용 → 음성 단축어에서 ‘${shortcutName}’를 고르고 “팡팡아”를 따라 말해 주세요. 통화는 ChatGPT 앱에서 열려요.</p>
+        <label class="callToggle"><input type="checkbox" id="useCallShortcut">캡틴 통화 버튼에도 ‘${shortcutName}’ 사용</label>
+        <div id="captainWake" hidden>
+          <label class="callToggle"><input type="checkbox" id="useCaptainWake">캡틴에서 “팡팡아”로 통화 열기</label>
+          <small>아이패드 음성 단축어를 쓰면 이 옵션은 꺼 두세요. 캡틴에서 ‘작업 지시’를 켠 다음 “팡팡아”만 말하면 통화를 시도해요. Safari가 막으면 통화 버튼을 눌러 주세요.</small>
+        </div>
       </section>
       <small>통화 중에는 팡팡이에게 이어서 말하세요. 캡틴의 작업 결과는 화면에 표시돼요.</small>
       ${button('ipadCommand','캡틴에 작업 지시','Mic','soft')}`);
-    syncCallLinks(pref);
     const direct=sheet.querySelector('#useCallShortcut');
-    direct.onchange=()=>{
-      save('dot.shortcut',direct.checked);
-      syncCallLinks(pref);
-      if(pref('dot.shortcut',false)!==direct.checked){
-        direct.checked=!direct.checked;
-        notify('설정을 저장하지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.');
-      }
+    const wake=sheet.querySelector('#useCaptainWake');
+    const copyName=sheet.querySelector('#copyCallName');
+    copyName.onclick=async()=>{
+      try{
+        await navigator.clipboard.writeText(shortcutName);
+        copyName.textContent='이름을 복사했어요';
+      }catch{copyName.textContent='직접 입력해 주세요 · '+shortcutName}
     };
+    function renderSettings(){
+      direct.checked=pref('dot.shortcut',false)===true;
+      wake.checked=direct.checked&&pref('dot.wake',false)===true;
+      wake.disabled=!direct.checked;
+      sheet.querySelector('#captainWake').hidden=!direct.checked;
+      syncCallLinks(pref);
+    }
+    function update(toggle,key){
+      const next=toggle.checked;
+      save(key,next);
+      if(toggle===direct&&!next&&pref(key,false)===false)save('dot.wake',false);
+      renderSettings();
+      if(toggle.checked!==next)notify('설정을 저장하지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.');
+    }
+    direct.onchange=()=>update(direct,'dot.shortcut');
+    wake.onchange=()=>update(wake,'dot.wake');
+    renderSettings();
     const copy=sheet.querySelector('#copyCallReply');
     if(copy)copy.onclick=async()=>{
       const status=sheet.querySelector('#callCopyStatus');
@@ -177,5 +225,5 @@ export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,sa
       }catch(error){if(go.isConnected){go.disabled=false;go.textContent='다시 시도';notify(error.message)}}
     };
   }
-  return {picker,setup};
+  return {picker,setup,callOnWake};
 }

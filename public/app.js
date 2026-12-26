@@ -116,6 +116,7 @@ const talk=createConversation({
   },
   onText(text){
     const command=stripWakeWord(text);
+    if(dotCalls&&!screenOnce&&!busy&&solo()&&voiceControls.callOnWake(text))return;
     if(dotCalls&&(dotCallIntent(command)||dotCallIntent(text)))return voiceControls.picker();
     if(screenOnce){
       talk.stop();

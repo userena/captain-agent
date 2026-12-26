@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAvatar } from '../public/avatar.js';
-import { usesDotCalls, dotCallIntent } from '../public/voice-controls.js';
+import { usesDotCalls, dotCallIntent, dotWakeIntent } from '../public/voice-controls.js';
 import { createReplyInbox } from '../public/speech.js';
 
 const ko = { lang: 'ko-KR', localService: true };
@@ -52,6 +52,12 @@ test('Dot calls keep the iPad output silent even for a saved device voice, warmu
   assert.equal(avatar.speaking,false);
   assert.deepEqual(sounds,[]);
   assert.deepEqual(notices,[]);
+});
+
+test('only an isolated spoken PangPang address can trigger a shortcut',()=>{
+  for(const text of ['팡팡아',' 팡 팡 아! ','팡팡이야…','팡팡아?'])assert.equal(dotWakeIntent(text),true);
+  for(const text of ['','팡팡','캡틴','팡팡아, 서버 확인해 줘','팡팡아 멈춰','팡팡아라고 해','안녕 팡팡아','팡팡아 팡팡아'])
+    assert.equal(dotWakeIntent(text),false,text);
 });
 
 test('Dot call routing distinguishes desktop iPadOS and regular tasks',()=>{

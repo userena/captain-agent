@@ -35,6 +35,15 @@ async function check(platform,viewport){
     Object.defineProperties(navigator,{platform:{value:platform},maxTouchPoints:{value:5}});
     localStorage.setItem('pang.voice','true');
     window.spoken=[];
+    window.shortcuts=JSON.parse(sessionStorage.getItem('testShortcuts')||'[]');
+    window.addEventListener('click',event=>{
+      const a=event.target.closest('a[href^="shortcuts://"]');
+      if(a){
+        event.preventDefault();
+        window.shortcuts.push(a.href);
+        sessionStorage.setItem('testShortcuts',JSON.stringify(window.shortcuts));
+      }
+    });
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});
     speechSynthesis.getVoices=()=>[{lang:'ko-KR',localService:true,voiceURI:'ko',name:'Test'}];
     speechSynthesis.speak=u=>{window.spoken.push(u.text);u.onend?.()};
@@ -60,6 +69,13 @@ async function check(platform,viewport){
   await $('#dotCallSettings').tap();
   await link('#sheet');
   assert.equal(await page.evaluate(()=>!!window.testMic),false);
+  assert.match(await $('#sheetBody').innerText(),/Open your dot/);
+  assert.match(await $('#sheetBody').innerText(),/Mode → Call/);
+  assert.equal(await $('#useCaptainWake').isVisible(),false);
+  await $('#copyCallName').tap();
+  assert.equal(await page.evaluate(()=>window.copied),'팡팡이 통화');
+  await page.evaluate(()=>delete window.copied);
+  await $('#testCallShortcut').tap();
   await $('#useCallShortcut').check();
   await close();
   await page.reload();
@@ -67,9 +83,42 @@ async function check(platform,viewport){
   await bar.waitFor();
   assert.equal(await bar.getAttribute('href'),shortcut);
   assert.equal(await $('#sheet').isVisible(),false);
-  await $('#dotCallSettings').tap();
+  const calls=()=>page.evaluate(()=>window.shortcuts);
+  const hear=text=>page.evaluate(t=>{
+    const mic=window.testMic;
+    const event={results:[Object.assign([{transcript:t}],{isFinal:true})]};
+    mic.onresult(event);
+    mic.onresult(event);
+  },text);
+  assert.deepEqual(await calls(),[shortcut]);
+  await $('#ipadCommand').tap();await listening();
+  await hear('팡팡아');
+  await listening();
+  assert.deepEqual(await calls(),[shortcut]);
+  await $('#ipadCommand').tap();await stopped();
+  await page.goto(origin+'/#voices');
+  await $('#useCallShortcut').waitFor();
   assert.equal(await $('#useCallShortcut').isChecked(),true);
+  assert.equal(await $('#useCaptainWake').isChecked(),false);
+  await $('#useCaptainWake').check();
+  await close();
+  await page.reload();
+  await $('#ipadCommand').tap();await listening();
+  await hear('팡팡아, 내일 뭐 할까?');
+  await listening();
+  assert.deepEqual(await calls(),[shortcut]);
+  assert.deepEqual(commands,[question]);
+  await hear('팡팡아!');
+  await stopped();
+  assert.equal(await $('#ipadCommand').getAttribute('aria-pressed'),'false');
+  await page.getByText(/통화가 열리지 않으면/).waitFor();
+  assert.deepEqual(await calls(),[shortcut,shortcut]);
+  assert.deepEqual(commands,[question]);
+  await $('#dotCallSettings').tap();
+  assert.equal(await $('#useCaptainWake').isChecked(),true);
   await $('#useCallShortcut').uncheck();
+  assert.equal(await $('#useCaptainWake').isChecked(),false);
+  assert.equal(await $('#useCaptainWake').isDisabled(),true);
   await close();
   await link('#dotCallBar');
   const command=$('#ipadCommand');
@@ -103,11 +152,12 @@ async function check(platform,viewport){
   await $('#send').tap();
   await link('#sheet');
   assert.equal(await $('#sheet #callReply').count(),0);
-  assert.deepEqual(commands,[question]);
+  assert.deepEqual(commands,[question,question]);
+  assert.deepEqual(await calls(),[shortcut,shortcut]);
   assert.deepEqual(await page.evaluate(()=>window.spoken),[]);
   assert.deepEqual(errors,[]);
   await context.close();
-  console.log(platform+' Dot handoff, local command, replay and zero synthesized utterances passed');
+  console.log(platform+' Dot handoff, wake isolation, local command, replay and zero synthesized utterances passed');
 }
 
 try{
