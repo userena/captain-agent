@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = Path.home() / '.local/bin'
 IMAGE = 'docker.io/library/node@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202'
 DOCKER = ['/usr/bin/docker', '--host', 'unix:///var/run/docker.sock']
-CONTAINER_TESTS = ['dev-tools', 'dusklet-harness', 'pipeline', 'dot-pipeline',
+CONTAINER_TESTS = ['dev-tools', 'dev-intent', 'dev-voice', 'dusklet-harness', 'pipeline', 'dot-pipeline',
                    'voice-check', 'gemini-review', 'pang-decision', 'away', 'lab']
 WINDOWS_ONLY = {
     b'Windows PowerShell can compile the native input layout without sending any input',

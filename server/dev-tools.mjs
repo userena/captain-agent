@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { win32 } from 'node:path';
@@ -12,6 +12,12 @@ const fullId = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
 const actions = new Map([['dockerStart','start'],['dockerStop','stop'],['dockerRestart','restart']]);
 const gui = ['vscode','ubuntu','terminal','dockerOpen'];
 const appPath = (...paths) => paths.find(file => existsSync(file));
+function terminalPath(local){
+  const file=win32.join(local,'Microsoft','WindowsApps','wt.exe');
+  // Windows can launch an app execution alias even when stat cannot follow it.
+  try{return existsSync(file)||lstatSync(file).isSymbolicLink()?file:undefined}
+  catch{return undefined}
+}
 
 async function run(file,args,timeout = 8000) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:DOCKER_|WSLENV|ELECTRON_RUN_AS_NODE)/i.test(key)));
@@ -25,7 +31,7 @@ async function discover() {
   const programs = process.env.ProgramFiles || 'C:\\Program Files';
   const desktop = [win32.join(programs,'Docker','Docker'),win32.join(local,'Programs','DockerDesktop')];
   const apps = {
-    wt:appPath(win32.join(local,'Microsoft','WindowsApps','wt.exe')),
+    wt:terminalPath(local),
     ps:appPath(win32.join(system,'WindowsPowerShell','v1.0','powershell.exe')),
     code:appPath(win32.join(local,'Programs','Microsoft VS Code','Code.exe'),win32.join(programs,'Microsoft VS Code','Code.exe')),
     desktop:appPath(...desktop.map(root => win32.join(root,'Docker Desktop.exe'))),
@@ -64,6 +70,23 @@ async function repository(path) {
     if (!git.isDirectory() && !git.isFile()) throw new Error();
     return cwd;
   } catch { throw new Error('PC 설정에 등록한 Git 프로젝트 폴더를 확인해 주세요.'); }
+}
+
+export async function openDeveloperCli(op,repo,codex,{start=launch,root=repository,installed=existsSync,terminal=terminalPath}={}){
+  const local=win32.join(homedir(),'AppData','Local');
+  const wt=terminal(local);
+  const gemini=win32.join(homedir(),'AppData','Roaming','npm','node_modules','@google','gemini-cli');
+  let command;
+  if(op==='codexCli'&&codex&&win32.basename(codex).toLowerCase()==='codex.exe')command=[codex];
+  if(op==='agyCli')command=[win32.join(local,'agy','bin','agy.exe')];
+  if(op==='geminiCli'){
+    const bundle=win32.join(gemini,'bundle','gemini.js');
+    command=[process.execPath,installed(bundle)?bundle:win32.join(gemini,'dist','index.js')];
+  }
+  if(!wt||!command||!command.every(path=>!/[;\r\n"]/.test(path)&&installed(path)))
+    throw Error('노트북에서 CLI 설치와 Windows 터미널을 확인해 주세요.');
+  const cwd=await root(repo);
+  await start(wt,['-w','new','-d',cwd,...command],cwd);
 }
 
 async function openApp(apps,op,cwd,start) {

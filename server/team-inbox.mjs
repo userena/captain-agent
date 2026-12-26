@@ -7,11 +7,11 @@ export function createTeamInbox(now=Date.now){
   function prune(){
     for(const [id,item] of jobs)if(item.until<=now())jobs.delete(id);
   }
-  function defer(caller,run,finished){
+  function defer(caller,run,finished,kind){
     prune();
     if(jobs.size>=40)throw Error('결과 보관함이 가득 찼어요. 잠시 후 다시 요청해 주세요.');
     const receipt=randomBytes(16).toString('hex');
-    const item={caller,until:now()+600000};
+    const item={caller,until:now()+(kind==='dev-test'?40*60_000:600000)};
     jobs.set(receipt,item);
     const failure={type:'answer',reply:'팀 검토가 중단됐어요. 노트북에서 연결을 확인해 주세요.'};
     const settle=result=>{
@@ -27,6 +27,7 @@ export function createTeamInbox(now=Date.now){
         result=failure;
       }
       const value=typeof result?.reply==='string'&&result.reply.trim()?result:failure;
+      if(kind==='dev-test')item.until=now()+600000;
       item.reply=value.reply;
       item.trace=finished?.(value);
     };

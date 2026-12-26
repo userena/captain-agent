@@ -12,6 +12,7 @@ import {teamRouter,teamIntent} from './team.mjs';
 import {calendarIntent} from './calendar.mjs';
 import {englishCommand,englishReply} from './english.mjs';
 import {studioIntent} from './studio.mjs';
+import {devIntent} from './dev-intent.mjs';
 import { parseYoutube,youtubeTask } from './youtube.mjs';
 import { parseKorean } from './korean.mjs';
 import { stripWakeWord, wakeAnswer } from './wake-word.mjs';
@@ -132,7 +133,7 @@ export function updatePreferences(prefs, request) {
   return validatePreferences(next);
 }
 
-export function assistant({voiceDot,orchestrate,prefs, cli, pc = createPC({name:prefs.pcName}), devices = createDevices(prefs), queue = queueCommand, guard=powerGuard(), wake=null, guest=false, storage, work, organize,studio,agentPrefs,converse,relay,ops,hosts,controlStatus}) {
+export function assistant({devCommand,voiceDot,orchestrate,prefs, cli, pc = createPC({name:prefs.pcName}), devices = createDevices(prefs), queue = queueCommand, guard=powerGuard(), wake=null, guest=false, storage, work, organize,studio,agentPrefs,converse,relay,ops,hosts,controlStatus}) {
   function screenTask(task){
     const video=relay&&parseYoutube(task);
     if(video&&video.action!=='panel')return relay('youtube',youtubeTask(video));
@@ -168,6 +169,8 @@ export function assistant({voiceDot,orchestrate,prefs, cli, pc = createPC({name:
       if (!valid(text, 1400)) throw new Error('명령을 1~1,400자로 입력해 주세요.');
       const spoken=stripWakeWord(text);
       if(!request.route && !spoken)return {type:'answer',...wakeAnswer(text)};
+      const devMode=!request.route&&devCommand&&devIntent(text);
+      if(devMode)return devCommand(devMode);
       if(!request.route&&/^(?:도커|docker|맥|맥북|mac)(?:\s*(?:운영|관리|상태|현황|컨테이너))(?:\s*(?:열어|보여|알려)(?:\s*줘)?)?[.!?]*$/i.test(spoken))
         return {type:'panel',panel:'operations'};
       if(!request.route&&/^(?:운영실|운영\s*센터|배포\s*현황|서버\s*관리|컴퓨터\s*관리|(?:open )?operations)(?:\s*(?:열어|보여)(?:\s*줘)?)?[.!?]*$/i.test(spoken))

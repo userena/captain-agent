@@ -289,7 +289,7 @@ export function handler({network, voiceCheck, verifyHome, access, getService, mo
           res.once?.('close',abort);
           const trace=!owner&&(!vision||data.reviewView===true)&&data.voiceDot===true&&voiceCheck?.start(caller,secure);
           const deferTeam=data.teamInbox===true&&(owner||secure)?
-            run=>teams.defer(caller,run,result=>trace?voiceCheck.finish(trace,result):undefined):undefined;
+            (run,kind)=>teams.defer(caller,run,result=>trace?voiceCheck.finish(trace,result):undefined,kind):undefined;
           let result;
           try{
             const service=getService({guest,caller,secure:owner||secure,authorized:stillAuthorized,signal:disconnect.signal,deferTeam});

@@ -32,6 +32,8 @@ import QRCode from 'qrcode';
 import { powerGuard, wakeInfo } from './power.mjs';
 import { createWork } from './work.mjs';
 import { createStudio } from './studio.mjs';
+import {createDevVoice} from './dev-voice.mjs';
+import {openDeveloperCli} from './dev-tools.mjs';
 import { createMonitor } from './monitor.mjs';
 import { createPush } from './push.mjs';
 import { createOrganizer } from './organize.mjs';
@@ -79,7 +81,7 @@ async function listen({ network, port, tls, handle }) {
 
 export function createRuntime({
   directory = fileURLToPath(new URL('../.local/', import.meta.url)),
-  voiceCheck, cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
+  voiceCheck, devExecute, cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
   chat = createDirectChat({cli}),
   review = createDesktopReview(), dispatch = enqueue, readTaskReply, controlStatus:statusProbe,
   voiceProvider=createVoiceProvider(),allowCalls=process.env.CAPTAIN_ALLOW_KR_CALLS==='1',
@@ -117,6 +119,7 @@ export function createRuntime({
   const studio = createStudio({dataDir:directory,getRepo:()=>prefs.repo,cli,fetchImpl,readJSON,writeJSON,
     getProfile:()=>prefs.profile,canQueue:()=>!!prefs.thread,queue:request=>queueCommand(cli,prefs.thread,request)});
   const ops=createOpsStatus({studio,monitor,selfCheck});
+  const developer=createDevVoice({dev:studio.dev,execute:devExecute,openCli:op=>openDeveloperCli(op,prefs.repo,cli)});
   let work = createWork({repo:prefs.repo??'',profile:prefs.profile??''});
   const saved = readJSON(accessFile, {});
   let trusted = typeof saved?.identity==='string' && /^[a-f0-9]{64}$/.test(saved.identity) ? saved.identity : null;
@@ -296,7 +299,9 @@ export function createRuntime({
       if(!await allowed())throw Error(homeError);
       return desktop.send({target:'development',text:task,caller,authorized:allowed});
     }:undefined;
-    return assistant({voiceDot:selected.dotUrl?voiceDot:undefined,orchestrate:(text,id,view)=>dotPipeline.command(text,{allowed,caller,view,deferTeam,scope:scope(id),review,signal:cancel,secure:local||secure,guest,conversation:id,direct,implement}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+    return assistant({
+      devCommand:mode=>developer(mode,{local,pairedSecure:!guest&&secure,allowed,defer:deferTeam}),
+      voiceDot:selected.dotUrl?voiceDot:undefined,orchestrate:(text,id,view)=>dotPipeline.command(text,{allowed,caller,view,deferTeam,scope:scope(id),review,signal:cancel,secure:local||secure,guest,conversation:id,direct,implement}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,

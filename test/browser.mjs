@@ -282,6 +282,16 @@ try {
   assert.match(availability.reply,/컴퓨터 유즈가 켜져 있어요/);
   assert.equal(availability.receipt,undefined);
   assert.equal(screenJobs.length,0);
+  for(const [text,expected] of [
+    ['팡팡아 테스트 진행 상황 알려줘',/검사|테스트/],
+    ['터미널에서 파일 삭제해 줘',/지원|등록|정해진/],
+  ]){
+    const local=await sayToCharacter(text);
+    assert.equal(local.type,'answer');
+    assert.match(local.reply,expected);
+    assert.equal(chats.length,chatCount);
+    assert.equal(screenJobs.length,0);
+  }
   const screenCommand='내 노트북에서 계산기 열어서 9 곱하기 6 눌러 줘';
   const queued=await sayToCharacter(screenCommand);
   assert.equal(queued.type,'queued');
