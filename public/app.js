@@ -1,4 +1,5 @@
 import {computerPanel} from './computers.js';
+import {openGeminiReview} from './gemini-review.js';
 import {createOperationsPanel} from './operations.js';
 import {createConcierge} from './concierge.js';
 import {deviceCalendar,calendarIntent} from './calendar-core.js';
@@ -432,6 +433,7 @@ $('#command').onsubmit=e=>{e.preventDefault();const text=input.value.trim();if(!
 let conversation;
 async function submit(request,clear=false,spokenTurn,visual=false){
   if(busy)return;
+  const title=!request.route&&/교차\s*(?:검증|검토)/.test(request.text)?'교차 검토 요청':request.text;
   recorder.stop();
   if(spokenTurn===undefined&&talk.active)talk.stop();
   const turn=spokenTurn??voiceTurn;
@@ -471,7 +473,7 @@ async function submit(request,clear=false,spokenTurn,visual=false){
       // Never open a confirmation or speak over the new utterance.
       const reply=result.reply||'추가 확인이 필요한 요청이에요. 진행하려면 다시 말씀해 주세요.';
       audioReceipt(result.voiceCheck,'interrupted');
-      log(request.text,reply,result.receipt,result.development);
+      log(title,reply,result.receipt,result.development);
       if(!result.reply&&!document.hidden)(solo()?caption:notify)(reply);
       if(result.type==='action')refresh(true);
       return;
@@ -484,18 +486,18 @@ async function submit(request,clear=false,spokenTurn,visual=false){
     }
     if(result.type==='delegate'){
       avatar.set('idle');
-      if(result.target==='choice')return respond(request.text,'노트북에서 대화 연결을 확인해 주세요.',{error:true});
+      if(result.target==='choice')return respond(title,'노트북에서 대화 연결을 확인해 주세요.',{error:true});
       delegate(result.text,result.target);
     } else {
       if(clear&&input.value.trim()===request.text)draft('');
-      respond(request.text,result.reply,{receipt:result.receipt,development:result.development,motion:result.motion,voiceCheck:result.voiceCheck});
+      respond(title,result.reply,{receipt:result.receipt,development:result.development,motion:result.motion,voiceCheck:result.voiceCheck});
       if(result.type==='action')refresh(true);
     }
   }catch(e){
     if(visual&&e.name==='AbortError'){
       if(!interrupted()){avatar.stop();talk.resume()}
-    }else if(interrupted())log(request.text,e.message);
-    else respond(request.text,e.message,{error:true});
+    }else if(interrupted())log(title,e.message);
+    else respond(title,e.message,{error:true});
   }finally{
     busy=false;$('#send').disabled=false;
     if(!talk.active||document.hidden||offline.open||sheet.open)waitingForPC.length=0;
@@ -747,6 +749,7 @@ function settings(){
     ${row('calendar','일정 관리','CalendarDays')}${row('routines','반복 작업','RefreshCw')}${row('companion','폰 · iPad 화면 연결','MonitorSmartphone')}
     ${row('connect',state.owner?'휴대폰 · iPad 연결':'PC 연결 정보','Wifi')}
     ${row('studio','개발실','SquareTerminal')}${row('debate','AI 토론방','MessageCircle')}
+    ${state.owner?row('geminiReview','제미나이 검토','MessageCircle'):''}
     ${row('full','전체 화면','Maximize')}${row('power','컴퓨터 전원','Power')}${row('toggleVoice',voice?'음성 응답 끄기':'음성 응답 켜기',voice?'Volume2':'VolumeX')}
     ${row('voiceChoice','팡팡이 목소리','AudioLines')}${row('mobileVoice','폰 · iPad 마이크','Mic')}
     ${row('eyes','팡팡이의 눈 · 카메라','Camera')}
@@ -1002,6 +1005,7 @@ async function act(el){
   if(action==='operations')return actions.operations();
   if(action==='screenWork')return screenWork();
   if(action==='checkControl')return showControlCheck('start');
+  if(action==='geminiReview'&&state?.owner)return openGeminiReview({...panelContext,submit,isBusy:()=>busy});
   if(action==='localVoice'){
     if(busy)return notify('앞선 요청을 기다리고 있어요.');
     if(!window.isSecureContext)return voiceControls.setup();

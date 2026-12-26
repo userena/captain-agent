@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
+import { privateFile, privacyKinds, requirePrivateScan } from './git-privacy.mjs';
 
 const execute = promisify(execFile);
 const runCLI = async (file, args, options) => (await execute(file, args, options)).stdout;
@@ -62,8 +63,6 @@ async function services(run, profile) {
   return { profiles, profile, aws, github };
 }
 
-const sensitiveName = /(^|\/)(?:\.env[^/]*|\.local|\.ssh|\.aws|\.git|\.npmrc|\.pypirc|\.netrc|\.gnupg|\.kube|\.docker|id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*(?:credentials?|secrets?|passwords?|private[-_]?key|access[-_]?token)[^/]*|[^/]*\.(?:pem|pfx|p12|key|jks|kdbx|tfstate|keystore))($|\/)/i;
-const privateData = /(^|\/)(?:\.git-credentials|\.authinfo|\.pgpass|\.dockercfg|[^/]*\.(?:p8|sqlite3?|db|dump|mobileprovision)(?:[-.](?:wal|shm|journal|bak))?)$/i;
 const sensitiveText = /-----BEGIN [^\r\n-]*PRIVATE KEY-----|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|AIza|xox[baprs]-)[a-zA-Z0-9_-]{20,}|(?:aws_secret_access_key|api[_-]?key|access[_-]?token|password|client[_-]?secret)["']?\s*[:=]\s*["']?[a-zA-Z0-9_+/=-]{12,}|(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?):\/\/[^\s/:@]+:[^\s/@]+@/i;
 
 // Porcelain v2 reports the index and worktree columns separately. Only an
@@ -78,7 +77,7 @@ async function changes(root, records) {
     const name = kind === '?' ? line.slice(2) : entry?.[3];
     if (!name || !clean(name) || name.includes('\\') || name.includes(':') ||
         name.split('/').some(part => !part || part === '.' || part === '..') ||
-        privateData.test(name) || sensitiveName.test(name) || files.length >= 300) {
+        privateFile(name) || privacyKinds(name).length || files.length >= 300) {
       omitted++;
       continue;
     }
@@ -94,7 +93,8 @@ async function changes(root, records) {
             relative(path, await realpath(path))) { omitted++; continue; }
         budget -= stat.size;
         const bytes = await readFile(path);
-        if (sensitiveText.test(bytes.toString('utf8'))) { omitted++; continue; }
+        const text=bytes.toString('utf8');
+        if (sensitiveText.test(text) || privacyKinds(text,name).length) { omitted++; continue; }
         fingerprints.push([name, stat.mode, hash(bytes)]);
       } catch { omitted++; continue; }
     }
@@ -108,7 +108,7 @@ export function captainGit(root) {
 }
 
 export async function captainSelection(root, git, message) {
-  if (!clean(message) || !message.trim() || message.length > 160 || sensitiveText.test(message)) {
+  if (!clean(message) || !message.trim() || message.length > 160 || sensitiveText.test(message) || privacyKinds(message).length) {
     throw Error('커밋 제목에 민감한 내용을 넣지 마세요.');
   }
   const records = (await git(['status','--porcelain=v2','-z','--no-renames','--untracked-files=all'])).split('\0');
@@ -235,7 +235,7 @@ export function createWork({ repo = '', profile = '', run = runCLI } = {}) {
             new Set(files).size !== files.length || !files.every(f => allowed.has(f))) {
           throw new Error('목록에 있는 변경 파일을 선택해 주세요.');
         }
-        if (!clean(message) || !message.trim() || message.length > 240 || sensitiveText.test(message)) {
+        if (!clean(message) || !message.trim() || message.length > 240 || sensitiveText.test(message) || privacyKinds(message).length) {
           throw new Error('민감한 정보 없이 커밋 메시지를 240자 이내로 입력해 주세요.');
         }
         try { await commit(git, files, files.filter(f => allowed.get(f) === '추가'), message.trim()); }
@@ -243,11 +243,30 @@ export function createWork({ repo = '', profile = '', run = runCLI } = {}) {
         reply = '선택한 파일 ' + files.length + '개를 로컬에 커밋했어요.';
       } else {
         if (!state.canPush) throw new Error('푸시할 커밋과 GitHub 원격 설정을 확인해 주세요.');
+        const ref='refs/heads/'+state.branch;
+        const remoteHead=async()=>{
+          const row=(await git(['ls-remote','--refs','origin',ref])).trim();
+          if(!row)return;
+          const [id,name,...extra]=row.split(/\s+/);
+          if(name!==ref||extra.length||!/^([a-f\d]{40}|[a-f\d]{64})$/.test(id))throw Error();
+          return id;
+        };
+        let base;
+        try{
+          base=await remoteHead();
+          if(base===head)throw Error();
+          if(base)await git(['merge-base','--is-ancestor',base,head]);
+        }catch{throw Error('GitHub 브랜치와 로컬 기록을 동기화한 뒤 다시 확인해 주세요.')}
+        await requirePrivateScan(root,head,{history:true,base});
         try {
           await git(['push', '--no-force', '--no-follow-tags', '--recurse-submodules=no', 'origin',
-            head + ':refs/heads/' + state.branch]);
+            head + ':' + ref]);
         } catch { throw new Error('푸시를 확인하지 못했어요. PC에서 인증과 원격 브랜치 상태를 확인해 주세요.'); }
-        reply = 'GitHub의 ' + state.branch + ' 브랜치에 푸시했어요.';
+        try {
+          if(await remoteHead()!==head)throw Error();
+          await requirePrivateScan(root,head,{history:true,base});
+        } catch { throw new Error('푸시 후 GitHub 확인이 끝나지 않았어요. 다시 보내지 말고 원격 기록과 민감 정보를 확인하세요.'); }
+        reply = 'GitHub의 ' + state.branch + ' 브랜치에 푸시하고 민감 정보 검사를 마쳤어요.';
       }
       const [updated, connection] = await Promise.all([inspect(git, root).catch(() => null), services(run, profile)]);
       return { ...(updated?.state ?? { ...empty, note: '상태를 다시 확인해 주세요.' }), ...connection, reply };

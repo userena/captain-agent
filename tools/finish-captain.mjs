@@ -6,6 +6,7 @@ import {basename,dirname,join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {captainGit,captainSelection} from '../server/work.mjs';
+import {requirePrivateScan} from '../server/git-privacy.mjs';
 
 const exec=promisify(execFile);
 const ref='refs/heads/main';
@@ -92,6 +93,7 @@ export async function finishCaptain({root,base,files,message,excluded=[],git=cap
   let commit;
   try{
     const tree=await stage();
+    await requirePrivateScan(root,tree,{message});
     await git(['checkout-index','--all','--prefix='+folder.replaceAll('\\','/')+'/'],env);
     await symlink(join(root,'node_modules'),join(folder,'node_modules'),'junction');
     const snapshot=await captainSelectionInCheckout(folder,names,message);
@@ -111,9 +113,11 @@ export async function finishCaptain({root,base,files,message,excluded=[],git=cap
       requireState((await git(['rev-parse',commit+'^'])).trim()===base&&(await git(['rev-parse',commit+'^{tree}'])).trim()===tree);
       await rename(alternate,index);
     }finally{await unlink(lock)}
+    await requirePrivateScan(root,commit,{history:true,base});
     requireState(await remote(git)===base,'커밋 후 원격 상태가 바뀌어 푸시를 중지했어요.');
     await git(['push','--no-force','--no-follow-tags','--recurse-submodules=no','origin',commit+':'+ref]);
     requireState(await remote(git)===commit,'GitHub에서 커밋을 확인하지 못했어요.');
+    await requirePrivateScan(root,commit);
     return commit;
   }finally{
     await unlink(alternate).catch(()=>{});

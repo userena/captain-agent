@@ -20,7 +20,7 @@ export function createVoiceCheck(now=Date.now){
     prune();
     const item=checks.get(id);
     if(!item)return;
-    const count=/^([0-3])\/3 응답/.exec(result?.reply);
+    const count=/^([0-4])\/([34]) 응답/.exec(result?.reply);
     item.stage=count?'team':result?.type==='queued'?'queued':result?.type==='answer'?'answer':'other';
     if(count)item.responses=Number(count[1]);
     if(!result?.reply)return;

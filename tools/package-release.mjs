@@ -4,10 +4,12 @@ import {createHash} from 'node:crypto';
 import {lstatSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {join,resolve} from 'node:path';
+import {requirePrivateScan} from '../server/git-privacy.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const git=(...args)=>execFileSync('git',args,{cwd:root,windowsHide:true,encoding:'utf8'}).trim();
 if(git('status','--porcelain','--untracked-files=normal'))throw new Error('Commit and verify the working tree before packaging.');
 const revision=git('rev-parse','--verify','HEAD');
+await requirePrivateScan(root,revision);
 const files=['.gitignore','Captain Agent.cmd','GUIDE.ko.md','LICENSE','README.md','SECURITY.md','TESTING.md',
   'THIRD_PARTY_NOTICES.md','notices','package-lock.json','package.json','public','server','test','tools'];
 const contents=git('ls-tree','-r','--name-only',revision,'--',...files).split('\n');

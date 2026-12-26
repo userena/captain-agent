@@ -7,7 +7,7 @@ const files=[
   'test/agent-incidents.test.mjs','test/relay-health.test.mjs','test/pang-decision.test.mjs',
   'test/avatar.test.mjs','test/speech.test.mjs','test/wake-word.test.mjs','test/dot-pipeline.test.mjs',
     'test/device-senses.test.mjs','test/team-director.test.mjs','test/voice-boundaries.test.mjs',
-    'test/team-inbox.test.mjs','test/spoken-reply.test.mjs'
+    'test/team-inbox.test.mjs','test/spoken-reply.test.mjs','test/gemini-review.test.mjs'
 ];
 const failure=reason=>({ok:false,passed:0,failed:0,reason});
 

@@ -6,6 +6,7 @@ import {createMobileVoice} from './mobile-voice.mjs';
 import {createDirectChat} from './direct-chat.mjs';
 import {createDesktopRelay} from './desktop-relay.mjs';
 import {createRelayHealth} from './relay-health.mjs';
+import {createGeminiReview} from './gemini-review.mjs';
 import {createDesktopReview} from './desktop-review.mjs';
 import {createControlStatus} from './control-status.mjs';
 import {createScreenSpeech} from './screen-speech.mjs';
@@ -238,7 +239,8 @@ export function createRuntime({
 
   // Also guard requests from the PC. Never send hub credentials to an address
   // on another network after roaming, even if it reuses the same private IPs.
-  const dotPipeline=createDotPipeline();
+  const geminiReview=createGeminiReview();
+  const dotPipeline=createDotPipeline({geminiReview});
   function getService({ deferTeam,secure=false,guest = false, caller = 'owner', authorized = () => true, signal } = {}) {
     const binding = active;
     const selected = prefs;
@@ -399,8 +401,8 @@ export function createRuntime({
       }
     }, maintain: () => storage.maintain(),
     access, verifyHome, getService, saveConfig, wifiStatus, stopWifi, resumeWifi,
-    controlCheck:health.check,
-    close(){health.reset();close()},
+    controlCheck:health.check,geminiReview:geminiReview.handle,
+    close(){geminiReview.close();health.reset();close()},
     openWifi: options => activate(true, options),
   };
 }

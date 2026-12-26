@@ -36,7 +36,7 @@ test('coalesces callers, ignores supplied arguments and sends no CLI output or s
     'test/agent-incidents.test.mjs','test/relay-health.test.mjs','test/pang-decision.test.mjs',
     'test/avatar.test.mjs','test/speech.test.mjs','test/wake-word.test.mjs','test/dot-pipeline.test.mjs',
     'test/device-senses.test.mjs','test/team-director.test.mjs','test/voice-boundaries.test.mjs',
-    'test/team-inbox.test.mjs','test/spoken-reply.test.mjs']);
+    'test/team-inbox.test.mjs','test/spoken-reply.test.mjs','test/gemini-review.test.mjs']);
   finish(null,tap(27),'private stderr');
   assert.deepEqual(await a,{ok:true,passed:27,failed:0,reason:''});
   assert.deepEqual(await b,await a);
@@ -48,7 +48,7 @@ test('requires successful exit and complete, consistent, nonempty TAP totals',as
   for(const [error,output,passed,count,reason] of [
     [failed,tap(14,2),14,2,'failed'],[null,tap(14,2),14,2,'failed'],
     [failed,tap(16),16,0,'incomplete'],[null,tap(0),0,0,'incomplete'],
-    [null,tap(15,0,1),15,0,'incomplete'],[null,tap(15).replace('tests 15','tests 14'),0,0,'incomplete'],
+    [null,tap(16,0,1),16,0,'incomplete'],[null,tap(16).replace('tests 16','tests 15'),0,0,'incomplete'],
     [null,'# pass 42\n# fail 0',0,0,'incomplete'],
     [{killed:true},tap(10),0,0,'timeout'],[{code:'ENOENT'},'',0,0,'unavailable']
   ]){

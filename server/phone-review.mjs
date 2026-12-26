@@ -5,12 +5,18 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createPipeline} from './pipeline.mjs';
 import {createRegistry} from './away-devices.mjs';
+import {privacyKinds} from './git-privacy.mjs';
 
 const validate=createPipeline({ask:async()=>{}});
 export async function reviewText(value,max=240){
-  if(typeof value!=='string'||!value.trim()||value.length>max||/[\r\n@]|https?:|[a-zA-Z0-9_-]{32,}/i.test(value))throw Error('검토 내용을 확인해 주세요.');
+  if(typeof value!=='string'||!value.trim()||value.length>max||/[\r\n@]|https?:|[a-zA-Z0-9_-]{32,}/i.test(value)||privacyKinds(value).length)throw Error('검토 길이와 민감 정보 포함 여부를 확인해 주세요.');
   await validate({project:'dusklet',task:value});
   return value.trim();
+}
+export async function reviewReply(round,text){
+  const note=await reviewText(text,round===1?160:240);
+  if(round===2&&!/^\[(진행|보류|질문)\] +\S/.test(note))throw Error('검토 판단을 붙여 주세요.');
+  return note;
 }
 
 // The desktop and the authenticated away page run in separate processes.
@@ -57,8 +63,7 @@ export function createPhoneReview({directory=fileURLToPath(new URL('../.local/',
     if(typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))throw Error('잘못된 검토 요청');
     const pending=await receive();
     if(pending.id!==id)throw Error('종료된 검토 요청');
-    const note=await reviewText(text,pending.round===1?160:240);
-    if(pending.round===2&&!/^\[(진행|보류|질문)\] +\S/.test(note))throw Error('검토 판단을 붙여 주세요.');
+    const note=await reviewReply(pending.round,text);
     await writeFile(filename(id,'reply'),JSON.stringify({id,note}),{flag:'wx',mode:0o600});
     return {ok:true};
   }

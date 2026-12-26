@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {createDotPipeline,recognize} from '../server/dot-pipeline.mjs';
 import {createDesktopRelay} from '../server/desktop-relay.mjs';
 import {createPhoneReview} from '../server/phone-review.mjs';
+import {crossRequest,crossReview,reviewers} from '../server/cross-review.mjs';
 import {captainChange} from '../server/pang-decision.mjs';
 import {spokenReply} from '../public/spoken-reply.js';
 
@@ -53,32 +54,127 @@ test('uncertainty and failed checks ask a question, never run a change or accept
   assert.match(spokenReply(plain.reply),/권해요/);
 });
 
-test('three independent notes are exchanged only in round two, with no code or publishing authority',async()=>{
-  const topic='녹음 오류를 교차 검증해 줘';
-  assert.equal(recognize(topic).op,'cross');
-  const log=[];
-  const ask=async(id,prompt)=>{
-    log.push([id,prompt]);
-    return log.length<=3?id+'의견':'[진행] 반례를 시험하세요.';
-  };
-  const pipeline=service({single:(id,t)=>ask(id,t),finish:t=>ask('codex',t),phone:{request:(_,t)=>ask('phone',t)}});
-  const result=await pipeline.command(topic,{...context,implement:assert.fail});
-  assert.equal(log.length,6);
-  for(const [id,text] of log.slice(0,3))assert.doesNotMatch(text,/의견"/,id);
-  for(const [id,text] of log.slice(3)){
-    for(const peer of ['codex','agy','phone'])assert.equal(text.includes(peer+'의견'),peer!==id);
+const crossTopic='녹음 오류를 교차 검증해 줘';
+
+test('spoken cross-review modes have fixed destinations and preserve the subject',()=>{
+  for(const [prefix,manual,withPhone] of [
+    ['',false,true],['폰 없이 ',false,false],['휴대폰 없이 ',false,false],['노트북에서만 ',false,false],
+    ['내 제미나이랑 ',true,false],['폰 없이 내 제미나이와 ',true,false],
+    ['내 제미나이와 폰 없이 ',true,false],['내 제미나이 에이전트와 클로드까지 ',true,true]
+  ]){
+    const req={op:'cross',task:'녹음 오류를',manual,withPhone};
+    assert.deepEqual(crossRequest(prefix+crossTopic),req);
+    assert.deepEqual(recognize(prefix+crossTopic),req);
+    for(const viaAgy of [false,true]){
+      const ids=reviewers(req,viaAgy).map(r=>r.id).sort();
+      assert.deepEqual(ids,['codex','agy',manual?'manual':viaAgy?'gemini-usage':'gemini',...(withPhone?['phone']:[])].sort());
+    }
   }
-  assert.match(result.reply,/3\/3 응답/);
-  assert.match(spokenReply(result.reply),/반례/);
-  await assert.rejects(pipeline.command(topic,{...context,guest:true}));
-  const refused=await pipeline.command(topic,{...context,review:async()=>false});
-  assert.match(refused.reply,/승인되지/);
-  assert.equal(log.length,6);
-  const partial=await service({phone:{request:async()=>{throw Error()}}}).command(topic,context);
-  assert.match(partial.reply,/2\/3 응답/);
-  assert.match(spokenReply(partial.reply),/휴대폰/);
-  const offline=await service({phone:{ready:async()=>false},single:assert.fail,finish:assert.fail}).command(topic,{...context,review:assert.fail});
-  assert.match(offline.reply,/등록된 휴대폰/);
+  for(const neg of [crossTopic+'?', '취소 '+crossTopic, '제미나이 빼고 '+crossTopic, '내 제미나이와 교차 검증해 줘'])
+    assert.equal(crossRequest(neg),undefined);
+  assert.deepEqual(crossRequest('팡팡아, 녹음 오류를 내 제미나이와 교차 검증해 줘'),
+    {op:'cross',task:'녹음 오류를',manual:true,withPhone:false});
+});
+
+function reviewFixture({missing,round,offline=false}={}){
+  const calls=[],approvals=[];
+  let probes=0;
+  async function ask(id,prompt,step){
+    const {topic,other}=JSON.parse(prompt.slice(prompt.indexOf('{')));
+    const phase=step??(other.length?2:1);
+    calls.push({id,topic,other,phase});
+    if(missing===id&&phase===round)throw Error('offline');
+    return phase===1?id+'의견':'[진행] '+id+' 반례를 확인하세요.';
+  }
+  const pipeline=service({
+    single:(id,t)=>ask(id,t),finish:t=>ask('codex',t),
+    phone:{ready:async()=>{probes++;return !offline},request:(n,t)=>ask('phone',t,n)},
+    geminiReview:{request:(n,t)=>ask('manual',t,n)}
+  });
+  const run=(prefix='',ctx={})=>pipeline.command(prefix+crossTopic,{...context,implement:assert.fail,
+    review:async r=>{approvals.push(r.text);return true},...ctx});
+  return {calls,approvals,probes:()=>probes,run};
+}
+
+test('automatic and manual Gemini routes exchange only the other reviewers’ initial notes',async()=>{
+  for(const [prefix,gemini,phone] of [
+    ['','gemini',true],['폰 없이 ','gemini',false],['내 제미나이와 ','manual',false],
+    ['내 제미나이랑 클로드까지 ','manual',true]
+  ]){
+    const peers=['codex','agy',gemini,...(phone?['phone']:[])].sort();
+    const {run,calls,approvals,probes}=reviewFixture({offline:!phone});
+    const {reply}=await run(prefix);
+    assert.equal(approvals.length,1);
+    assert.match(approvals[0],/Gemini/);
+    assert.equal(approvals[0].includes('직접 입력(Gemini)'),gemini==='manual');
+    assert.equal(approvals[0].includes('Claude'),phone);
+    assert.equal(probes(),phone?1:0);
+    assert.deepEqual(calls.map(c=>c.phase),peers.map(()=>1).concat(peers.map(()=>2)));
+    for(const phase of [1,2]){
+      const round=calls.filter(x=>x.phase===phase);
+      assert.deepEqual(round.map(x=>x.id).sort(),peers);
+      for(const {id,topic,other} of round){
+        assert.equal(topic,'녹음 오류를');
+        assert.deepEqual(other.slice().sort(),phase===1?[]:peers.filter(x=>x!==id).map(x=>x+'의견').sort());
+      }
+    }
+    assert.equal(reply.split('\n')[0],peers.length+'/'+peers.length+' 응답');
+    assert.match(spokenReply(reply),phone?/네 의견/:/세 의견/);
+    assert.match(spokenReply(reply),/반례/);
+    assert.equal(reply.includes('Claude'),phone);
+  }
+});
+
+test('3/4 replies never become a three-person consensus, including second-round loss',async()=>{
+  for(const missing of ['gemini','phone']){
+    for(const round of [1,2]){
+      const {run,calls}=reviewFixture({missing,round});
+      const {reply}=await run();
+      assert.equal(calls.length,4*round);
+      assert.match(reply,/^3\/4 응답/);
+      if(round===1)assert.match(spokenReply(reply),missing==='phone'?/휴대폰/:/제미나이/);
+      assert.doesNotMatch(spokenReply(reply),/권해요/);
+      assert.match(spokenReply(reply),/\?$/);
+    }
+  }
+});
+
+test('three-person review stops on 2/3 and never switches Gemini routes',async()=>{
+  for(const [prefix,missing] of [['폰 없이 ','gemini'],['내 제미나이랑 ','manual']]){
+    const {run,calls}=reviewFixture({missing,round:1});
+    const {reply}=await run(prefix);
+    assert.deepEqual(calls.map(c=>c.id).sort(),['agy','codex',missing]);
+    assert.match(reply,/^2\/3 응답/);
+    assert.match(spokenReply(reply),/제미나이/);
+  }
+});
+
+test('missing registrations, non-owner manual requests and denial are rejected before any provider calls',async()=>{
+  const {run,calls,approvals,probes}=reviewFixture({offline:true});
+  await assert.rejects(run('',{guest:true}));
+  for(const prefix of ['내 제미나이랑 ','내 제미나이랑 클로드까지 '])
+    assert.match((await run(prefix,{caller:'tablet'})).reply,/노트북/);
+  const unavailable=await service().command('내 제미나이와 '+crossTopic,{...context,review:assert.fail});
+  assert.match(unavailable.reply,/노트북/);
+  assert.equal(probes(),0);
+  assert.match((await run('내 제미나이와 예시 ')).reply,/보내지 않았어요/);
+  assert.match((await run('폰 없이 내 제미나이와 클로드까지 ')).reply,/보내지 않았어요/);
+  assert.match((await run('내 제미나이와 '+[10,42,55,73].join('.')+' ')).reply,/민감정보/);
+  assert.match((await run()).reply,/등록된 휴대폰/);
+  assert.match((await run('폰 없이 ',{review:async()=>false})).reply,/승인되지/);
+  assert.deepEqual([calls,approvals],[[],[]]);
+});
+
+test('revoking access between rounds prevents any opinion from reaching another reviewer',async()=>{
+  let active=true;
+  const ids=[];
+  const members=reviewers({withPhone:false},true);
+  await assert.rejects(crossReview('검토 요청',{members,allowed:async()=>active,agent:async id=>{
+    ids.push(id);
+    if(ids.length===members.length)active=false;
+    return '첫 의견';
+  }}),/중단/);
+  assert.deepEqual(ids.sort(),['agy','codex','gemini-usage']);
 });
 
 test('only a fresh phone reply for the right round is accepted and no transcript remains',async t=>{

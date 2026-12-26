@@ -6,6 +6,15 @@ import {createDotPipeline,recognize} from '../server/dot-pipeline.mjs';
 import {createDesktopRelay} from '../server/desktop-relay.mjs';
 import {enqueue} from '../server/assistant.mjs';
 import {localQueue} from '../server/local-queue.mjs';
+import {spokenReply} from '../public/spoken-reply.js';
+
+test('four reviewers have their own spoken progress and only the decision is read back',()=>{
+  const check=createVoiceCheck(()=>0);
+  check.finish(check.start('owner',true),{reply:'4/4 응답\n팡팡이 판단 · 동의해요.'});
+  assert.deepEqual(check.snapshot().checks,[{at:0,stage:'team',responses:4,audio:'pending'}]);
+  assert.match(spokenReply('3/4 응답\n검토 중'),/세 명/);
+  assert.equal(spokenReply('4/4 응답\n팡팡이 판단 · 동의해요.\nGemini · private'),'동의해요.');
+});
 
 test('voice check records no speech or device identifiers and expires',()=>{
   let now=0;

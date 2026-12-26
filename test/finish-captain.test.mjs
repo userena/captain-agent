@@ -99,6 +99,10 @@ test('unowned files, credentials, personal data and unrelated paths cannot be pu
   await stop({});
   await f.write(target,'// '+['user','example.com'].join('@'));
   await stop({});
+  await f.write(target,'// '+[10,23,135,79].join('.'));
+  await stop({});
+  await f.write(target,content);
+  await stop({message:['DESKTOP','MOCK123'].join('-')});
   assert.equal(await f.head(),f.base);
   assert.equal(await f.published(),f.base);
 });

@@ -16,12 +16,12 @@ export function recommendation(text){
   return match?{vote:match[1],note:match[2].trim()}:{note:text.replace(/[\r\n]+/g,' ')};
 }
 
-export function decideTeam(reviews,checks){
+export function decideTeam(reviews,checks,expected=3){
   const ask=message=>({proceed:false,message});
   if(checks!==undefined&&!(checks?.ok===true&&Number.isSafeInteger(checks.passed)&&checks.passed>0&&checks.failed===0)){
     return ask(checks?.ok===false&&checks.failed>0?'자동 검사에서 문제가 나왔어요. 실패한 항목부터 고칠까요?':'검사 결과를 확인하지 못했어요. 점검부터 다시 할까요?');
   }
-  if(reviews.length!==3||reviews.some(item=>!item?.note))
+  if(![3,4].includes(expected)||reviews.length!==expected||reviews.some(item=>!item?.note))
     return ask('답이 오지 않은 팀원이 있어요. 받은 의견만으로 검토할까요?');
   const hold=reviews.find(item=>item.vote==='보류');
   if(hold)return ask(hold.name+'에서 위험을 짚었어요. 이 문제부터 확인할까요?');
@@ -31,6 +31,6 @@ export function decideTeam(reviews,checks){
     return ask(first||question.note.slice(0,140)+' 이 부분을 먼저 정할까요?');
   }
   if(!reviews.every(item=>item.vote==='진행'))
-    return ask('세 의견이 일치하는지 확인하지 못했어요. 의견 차이를 먼저 정리할까요?');
-  return {proceed:true,message:'세 의견을 종합해 이 방법을 권해요. '+reviews[2].note};
+    return ask('모두 같은 판단인지 확인하지 못했어요. 의견 차이를 먼저 정리할까요?');
+  return {proceed:true,message:(expected===4?'네':'세')+' 의견을 종합해 이 방법을 권해요. '+reviews.at(-1).note};
 }

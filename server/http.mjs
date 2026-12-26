@@ -23,6 +23,7 @@ const publicFiles = {
   '/developer.js':'text/javascript',
   '/speech.js':'text/javascript',
   '/device-senses.js':'text/javascript',
+  '/gemini-review.js':'text/javascript',
   '/spoken-reply.js':'text/javascript',
   '/screen-speech.js':'text/javascript',
   '/voice-controls.js':'text/javascript',
@@ -72,7 +73,7 @@ export async function readAvatar(classic, read=readFile) {
 }
 
 export function handler({network, voiceCheck, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, taskReplies, saveConfig, openWifi, stopWifi, wifiStatus,
-  computers, calls, operations, controlStatus, controlCheck, screenSpeech, automatic = () => false, avatar = readAvatar}) {
+  computers, calls, operations, controlStatus, controlCheck, geminiReview, screenSpeech, automatic = () => false, avatar = readAvatar}) {
   const owner = !network;
   const host = network?.address || '127.0.0.1';
   const rates = new Map();
@@ -248,6 +249,9 @@ export function handler({network, voiceCheck, verifyHome, access, getService, mo
             return reply(200,data.op==='status'?{ready:result.ready===true}:{text:result.text||''});
           }finally{res.off?.('close',stop)}
         }
+        case '/api/gemini-review':
+          if(!owner||!geminiReview)return fail(403,privateAction);
+          return reply(200,await geminiReview(data));
         case '/api/control-check':
           if(!owner||!controlCheck)return fail(403,privateAction);
           if(!['start','status'].includes(data.op))return fail(400,'연결 점검 항목을 확인해 주세요.');

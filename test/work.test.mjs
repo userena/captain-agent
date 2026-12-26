@@ -29,6 +29,7 @@ async function setup(t) {
     if (name === 'gh') return privateValue;
     if (name === 'aws') return args[0] === 'configure' ? 'one\ntwo\n' : '123456789012\n';
     assert.equal(name, 'git');
+    if (args.includes('ls-remote')) return pushed.length?pushed.at(-1).at(-1).replace(':','\t')+'\n':'';
     if (args.includes('push')) { pushed.push(args); return ''; }
     return (await execute(name, args, { ...options, env: { ...options.env,
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL } })).stdout;
@@ -177,6 +178,20 @@ test('diverged tracking refs require synchronization before a push can be offere
   assert.equal(result.canPush,false);
   assert.match(result.note,/동기화/);
   await assert.rejects(work({op:'push',token:result.token}));
+  assert.equal(pushed.length,0);
+});
+
+test('a removed secret in an intermediate outgoing commit stops a push from the panel',async t=>{
+  const {git,write,work,status,pushed}=await setup(t);
+  await git('remote','add','origin',url);
+  await write('notes.txt',['tskey','auth','x'.repeat(28)].join('-'));
+  await git('add','notes.txt');
+  await git('commit','-qm','first');
+  await write('notes.txt','safe');
+  await git('commit','-qam','corrected');
+  const state=await status();
+  assert.ok(state.canPush);
+  await assert.rejects(work({op:'push',token:state.token}),/민감 정보/);
   assert.equal(pushed.length,0);
 });
 
