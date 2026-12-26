@@ -134,6 +134,54 @@ test('implicit UI actions from the character keep exact text and the same guest 
   assert.equal(env.reviews.at(-1).text,'계산기열어줘');
 });
 
+test('plain speech sends a single inspection to the laptop without starting a Dot conversation',async t=>{
+  const {post,env}=await fixture(t);
+  const voice=text=>post('command',{conversation,text:'팡팡아, '+text,voiceDot:true,teamInbox:true});
+  const tasks=[
+    '지금 화면 좀 살펴봐 줘', '노트북 화면 살펴보고 알아서 해 줘',
+    '화면 보고 뭐가 문제인지 판단해 줘', '코덱스가 직접 화면 보고 알아서 해 줘',
+    '지금 크롬 화면에 뭐가 떠 있어?', '내 컴퓨터 화면 점검해 줘',
+    '현재 창 보고 어디가 잘못됐는지 알려 줘',
+  ];
+  assert.equal((await voice(tasks[1])).status,400);
+  assert.equal(env.jobs.length,0);
+  env.allowed=true;
+  for(const text of tasks){
+    const n=env.jobs.length;
+    const result=await voice(text);
+    assert.equal(result.body.type,'queued',text);
+    assert.equal(env.jobs.length,n+1);
+    assert.equal(env.reviews.at(-1).target,'computer',text);
+    assert.equal(env.reviews.at(-1).text,text);
+    const {prompt}=env.jobs.at(-1);
+    assert.match(prompt,/^\[Computer Use\]/);
+    assert.match(prompt,/읽기 전용/);
+    assert.ok(prompt.includes(JSON.stringify({message:text})));
+    assert.ok(!prompt.includes(dotUrl));
+  }
+  assert.deepEqual(env.questions,[]);
+});
+
+test('specific desktop actions stay direct, and opting out never sends the speech elsewhere',async t=>{
+  const {post,env}=await fixture(t);
+  env.allowed=true;
+  const voice=text=>post('command',{text:'팡팡아 '+text,conversation,voiceDot:true});
+  for(const text of ['현재 창 닫아 줘','화면 맨 아래로 스크롤 내려줘','내 컴퓨터에서 돋보기를 켜줘','메모장 열어서 테스트라고 적어 줘']){
+    assert.equal((await voice(text)).body.type,'queued',text);
+    assert.equal(env.reviews.at(-1).target,'computer',text);
+    assert.equal(env.reviews.at(-1).text,text);
+    assert.doesNotMatch(env.jobs.at(-1).prompt,/읽기 전용/);
+  }
+  for(const text of ['컴퓨터 유즈 대신 그냥 얘기하자','컴퓨터 유즈 말고 그냥 대화하자','화면 살펴보지 마','현재 창 닫지 마']){
+    assert.equal((await voice(text)).body.type,'answer',text);
+  }
+  assert.equal(env.jobs.length,4);
+  assert.equal(env.reviews.length,4);
+  assert.equal(env.questions.length,0);
+  await voice('닷에게 지금 화면 점검해 줘');
+  assert.equal(env.reviews.at(-1).target,'dot');
+});
+
 test('negative commands, usage questions and quoted examples never control the screen',async t=>{
   const {post,env}=await fixture(t);
   env.allowed=true;

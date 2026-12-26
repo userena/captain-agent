@@ -1,6 +1,9 @@
 import {createCaptainVerify} from './captain-verify.mjs';
 import {checksFor,checkSummary} from './team-director.mjs';
-import {conversational,teamReport} from './pang-team.mjs';
+import {codex,conversational,teamAssessment} from './pang-team.mjs';
+import {captainChange} from './pang-decision.mjs';
+import {crossReview,crossTopic} from './cross-review.mjs';
+import {createPhoneReview} from './phone-review.mjs';
 import {locateCodex} from './assistant.mjs';
 import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -24,6 +27,10 @@ const actions=new Map([
   ['우분투열어','ubuntu'],['터미널열어','terminal'],['작업결과','last'],['감시상태','watch']
 ]);
 export function recognize(text){
+  const topic=crossTopic(text);
+  if(topic)return {op:'cross',task:topic};
+  const change=captainChange(text);
+  if(change)return {op:'develop',task:change};
   const input=text.replace(/^(?:닷|dot|도트)(?:아|야)?[\s,:，]+/i,'').trim();
   if(/^(제미나이|안티그래비티)\s*로그인(?:\s*창)?\s*열어(?:\s*줘)?[.!]?$/u.test(input))return {op:input.startsWith('제미')?'loginGoogle':'loginAgy'};
   if(/^(안티\s*그[래레]비티|antigravity)\s*(잔여|남은|얼마나)?\s*(사용량|한도|남았|쿼터)/i.test(input))return {op:'quota'};
@@ -96,7 +103,7 @@ function summarize(result){
   return result.review?.final||('커밋 '+result.head.slice(0,7)+' · 테스트 '+Object.values(result.passed).reduce((a,b)=>a+b,0)+'개 통과'+
     (result.action==='gate'?' · 배포 전 점검 완료. 푸시는 하지 않았어요.':''));
 }
-export function createDotPipeline({pipeline=createDusklet(),single=standalone,accounts=login,verify=createCaptainVerify(),finish,
+export function createDotPipeline({pipeline=createDusklet(),single=standalone,accounts=login,verify=createCaptainVerify(),finish,phone=createPhoneReview(),
   revision=async()=> (await exec('git',['rev-parse','HEAD'],{...opts,cwd:root})).stdout.trim()}={}){
   const results=new Map();
   function remember(scope,topic){
@@ -117,7 +124,7 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
     }catch{watch='자동 감시 오류. 저장소를 확인하세요.'}
     finally{running=false}
   }
-  async function command(text,{allowed,caller,scope=caller,review,signal,secure,guest=false,conversation,direct,view,deferTeam}){
+  async function command(text,{allowed,caller,scope=caller,review,signal,secure,guest=false,conversation,direct,view,deferTeam,implement}){
     const parsed=recognize(text);
     if(!parsed||view!==undefined&&parsed.op!=='team')return;
     if(!secure||!await allowed())throw Error('PC 또는 연결된 HTTPS에서 실행하세요.');
@@ -152,35 +159,51 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
     try{
       const viaAgy=single===standalone&&!existsSync(join(homedir(),'.gemini','oauth_creds.json'));
       const directed=op==='team'&&typeof direct==='function';
-      const autoCheck=op==='team'&&checksFor(task);
-      const label=(directed?'Dot 지휘 → ':'')+(autoCheck?'캡틴 자동 검사 · ':'')+(task?(op==='team'?(viaAgy?'Antigravity의 Neon·Helium과 Codex':'Gemini와 Antigravity, Codex'):op==='review'?'Google 및 OpenAI':op==='review-codex'?'OpenAI':op==='gemini'&&viaAgy?'Gemini (Antigravity 경유)':'Google')+'에 검토 요청 전송 · ':'');
+      const develop=op==='develop';
+      if(develop&&!implement)return answer('캡틴 앱의 개발용 Codex 연결을 확인해 주세요.');
+      const cross=op==='cross';
+      if(cross&&phone.ready&&!await phone.ready())return answer('등록된 휴대폰을 찾지 못해 교차 검토를 시작하지 않았어요. 외부 기기 연결에서 휴대폰을 먼저 등록해 주세요.');
+      const autoCheck=develop||(op==='team'||cross)&&checksFor(task);
+      const label=cross?'주제와 의견을 Codex·Antigravity·등록한 휴대폰에 공유해 두 차례 교차 검토합니다. 폰의 Claude 답변은 직접 입력하세요. · ':
+        develop?'Gemini·Antigravity·Codex에 주제 전송 및 검토 후 Codex 구현, 검사 통과 시 이번 변경만 공개 GitHub captain-agent/main에 커밋·푸시 · ':
+        (directed?'Dot 지휘 → ':'')+(autoCheck?'캡틴 자동 검사 · ':'')+(task?(op==='team'?(viaAgy?'Antigravity의 Neon·Helium과 Codex':'Gemini와 Antigravity, Codex'):op==='review'?'Google 및 OpenAI':op==='review-codex'?'OpenAI':op==='gemini'&&viaAgy?'Gemini (Antigravity 경유)':'Google')+'에 검토 요청 전송 · ':'');
       if((label+(task||text)).length>320)return answer('승인창에서 전체 요청을 볼 수 있도록 조금 짧게 말해 주세요.');
       if((!['login','status'].includes(op)&&!await review({text:label+(task||text),target:'operation',caller,signal}))||!await allowed())return answer('승인되지 않아 실행하지 않았어요.');
       async function execute(){
-        const [plan,verification]=await Promise.all([
+        const [plan,checks]=await Promise.all([
           directed?direct(task).catch(()=>undefined):undefined,
-          autoCheck?verify({signal}).catch(()=>null).then(checkSummary):undefined
+          autoCheck?verify({signal}).catch(()=>null):undefined
         ]);
+        const verification=autoCheck?checkSummary(checks):undefined;
         if(!await allowed()||signal?.aborted)throw Error();
         const direction=plan?'Dot 지휘 · '+plan.name:directed?'Dot 응답 미확인 · 캡틴 기본 분담':'';
         // Only coalesce quota checks within the same reviewed request.
         let checked;
         const worker=single===standalone?(id,t,abort)=>standalone(id,t,abort,signal=>checked??=checkQuota(signal)):single;
-        const reply=op==='team'?await teamReport(task,{single:worker,allowed,signal,viaAgy,finish,plan,verification}):['loginGoogle','loginAgy'].includes(op)?await signIn(op):op==='login'?await accounts():['agy','gemini'].includes(op)?(op==='gemini'&&viaAgy?'Gemini (Antigravity 경유) · '+await single('gemini-usage',task,signal):await single(op,task,signal)):
+        const team=op==='team'||develop?await teamAssessment(task,{single:worker,allowed,signal,viaAgy,finish,plan,verification,checks:autoCheck?checks??null:undefined}):null;
+        const reply=cross?await crossReview(task,{phone,allowed,signal,checks:autoCheck?checks??null:undefined,
+          agent:(id,t,s)=>id==='codex'?(finish??codex)(t,s):worker(id,t,s)}):
+          team?team.report:['loginGoogle','loginAgy'].includes(op)?await signIn(op):op==='login'?await accounts():['agy','gemini'].includes(op)?(op==='gemini'&&viaAgy?'Gemini (Antigravity 경유) · '+await single('gemini-usage',task,signal):await single(op,task,signal)):
           summarize(await pipeline(op,{task,signal,onStage:()=>{}}));
-        if(!await allowed())throw Error();
-        const report=op==='team'?[reply.split('\n')[0],direction,verification,...reply.split('\n').slice(1)].filter(Boolean).join('\n'):reply;
+        if(!await allowed()||signal?.aborted)throw Error();
+        if(develop&&team.decision.proceed){
+          const job=await implement(task);
+          const status='세 의견이 일치하고 사전 검사를 통과했어요. '+job.reply;
+          results.set(scope,{reply:status,topic:task,until:Date.now()+600000});
+          return {...job,reply:status};
+        }
+        const report=team||cross?[reply.split('\n')[0],direction,verification,...reply.split('\n').slice(1)].filter(Boolean).join('\n'):reply;
         const safe=report.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g,'').slice(0,4000);
         if(results.size>=32)results.delete(results.keys().next().value);
         results.set(scope,{reply:safe,topic:task,until:Date.now()+600000});
         return answer(safe);
       }
-      if(op==='team'&&deferTeam){
+      if((op==='team'||cross)&&deferTeam){
         const receipt=deferTeam(async()=>{
           try{return await execute()}finally{running=false}
         });
         queued=true;
-        return receipt;
+        return cross?{...receipt,reply:'등록한 휴대폰의 클로드 검토에서 두 차례 답을 전달해 주세요. 각 차례는 2분 30초 동안 열려요.'}:receipt;
       }
       return await execute();
     }catch{return answer('처리를 완료하지 못했어요. 노트북의 로그인 상태와 연결을 확인해 주세요.')}

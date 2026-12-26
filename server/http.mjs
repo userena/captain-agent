@@ -29,6 +29,7 @@ const publicFiles = {
   '/eyes.js':'text/javascript',
   '/sight.js':'text/javascript',
   '/wake-word.mjs':'text/javascript',
+  '/screen-request.mjs':'text/javascript',
   '/icons.js':'text/javascript',
   '/app.css':'text/css',
   '/avatar.js':'text/javascript',
@@ -71,7 +72,7 @@ export async function readAvatar(classic, read=readFile) {
 }
 
 export function handler({network, voiceCheck, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, taskReplies, saveConfig, openWifi, stopWifi, wifiStatus,
-  computers, calls, operations, controlStatus, screenSpeech, automatic = () => false, avatar = readAvatar}) {
+  computers, calls, operations, controlStatus, controlCheck, screenSpeech, automatic = () => false, avatar = readAvatar}) {
   const owner = !network;
   const host = network?.address || '127.0.0.1';
   const rates = new Map();
@@ -247,6 +248,10 @@ export function handler({network, voiceCheck, verifyHome, access, getService, mo
             return reply(200,data.op==='status'?{ready:result.ready===true}:{text:result.text||''});
           }finally{res.off?.('close',stop)}
         }
+        case '/api/control-check':
+          if(!owner||!controlCheck)return fail(403,privateAction);
+          if(!['start','status'].includes(data.op))return fail(400,'연결 점검 항목을 확인해 주세요.');
+          return reply(200,await controlCheck(data.op));
         case '/api/control-status': {
           const status=await controlStatus();
           return reply(200,{configured:status.configured===true,

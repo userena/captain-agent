@@ -16,6 +16,7 @@ await writeFile(join(directory,'preferences.json'),JSON.stringify({thread:screen
 const env=createRuntime({
   directory,current:()=>null,cli:'fixture-cli',
   controlStatus:async()=>({configured:true,computerUse:'enabled'}),
+  readTaskReply:async id=>screenJobs.some(job=>job.prompt.startsWith('[Captain 연결 점검]')&&job.prompt.includes(id+'.txt'))?'초기화 성공':null,
   dispatch:async(cli,thread,prompt)=>{screenJobs.push({cli,thread,prompt})},
   chat:async(text,{conversation,frame})=>{
     chats.push({text,conversation,image:frame?.startsWith('data:image/jpeg;base64,')});
@@ -293,6 +294,15 @@ try {
   assert.match(screenJob.prompt,/^\[Computer Use\]/);
   assert.ok(screenJob.prompt.includes(JSON.stringify({message:screenCommand})));
   assert.ok(screenJob.prompt.includes(queued.receipt+'.txt'));
+  const inspection='노트북 화면 살펴보고 알아서 해 줘';
+  const inspected=await sayToCharacter('팡팡아, '+inspection);
+  assert.equal(inspected.type,'queued');
+  assert.equal(chats.length,chatCount);
+  assert.equal(screenJobs.length,2);
+  assert.equal(screenJobs[1].thread,screenThread);
+  assert.match(screenJobs[1].prompt,/^\[Computer Use\][\s\S]*읽기 전용/);
+  assert.ok(screenJobs[1].prompt.includes(JSON.stringify({message:inspection})));
+  assert.ok(screenJobs[1].prompt.includes(inspected.receipt+'.txt'));
   await speak('그만 들어');
   await $('#character').tap();
   await speak('팡팡이, 컴퓨터 상태 알려 줘');
@@ -349,6 +359,11 @@ try {
   await click('닫기');
   await $('nav [data-do=delegate]').click();
   await $('#task').fill('한글로 할 일 정리해 줘');
+  await $('#controlCheck [data-do=checkControl]').click();
+  await page.getByText(/최근 기록 · 초기화 성공/).waitFor();
+  assert.equal(screenJobs.filter(job=>job.prompt.startsWith('[Captain 연결 점검]')).length,1);
+  assert.doesNotMatch(screenJobs.at(-1).prompt,/한글로 할 일|chatgpt\.com/);
+  assert.equal(await $('#task').inputValue(),'한글로 할 일 정리해 줘');
   await click('Dot에 전달할 내용 보기');
   const prompt=await $('#prepared').inputValue();
   assert.match(prompt,/Captain Agent 답장/);

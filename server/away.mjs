@@ -1,9 +1,10 @@
 import {readFile} from 'node:fs/promises';
 import {devices, localMachine} from './away-devices.mjs';
 import {createPipeline} from './pipeline.mjs';
+import {createPhoneReview} from './phone-review.mjs';
 
 const assets = new Map([['/',['away.html','text/html']],['/away.css',['away.css','text/css']],['/away.js',['away.js','text/javascript']]]);
-const routes = new Set(['/api/state','/api/pair','/api/logout','/api/run']);
+const routes = new Set(['/api/state','/api/activity','/api/pair','/api/logout','/api/run','/api/phone-review']);
 
 async function payload(req) {
   const chunks=[];
@@ -17,8 +18,12 @@ async function payload(req) {
   return value;
 }
 
-export function createWorkspace({registry,discover,space,now=Date.now}) {
+export function createWorkspace({registry,discover,space,now=Date.now,phoneReview=createPhoneReview()}) {
   let running=false;
+  let progress,expires=0;
+  function activity(slot){
+    return {devices:registry.presence(slot),review:progress&&now()<expires?progress:{phase:'idle'}};
+  }
   const rates=new Map();
   function limit(id,kind,cap) {
     const key=id+'/'+kind;
@@ -84,15 +89,33 @@ export function createWorkspace({registry,discover,space,now=Date.now}) {
           res.setHeader('Set-Cookie',registry.clear(id));
           return send(200,{ok:true});
         }
+        if (path==='/api/phone-review') {
+          if(slot!=='phone'||!await authorized())return fail(403);
+          if(!limit(id,'phone-review',10))return fail(429);
+          if(data.op==='receive'&&Object.keys(data).length===1){
+            const {id:ticket,round,prompt}=await phoneReview.receive();
+            return await authorized()?send(200,ticket?{id:ticket,round,prompt}:{}):fail(401);
+          }
+          if(data.op!=='submit'||Object.keys(data).length!==3||typeof data.id!=='string'||
+            !/^[a-f0-9]{32}$/.test(data.id)||typeof data.text!=='string'||!data.text.trim()||data.text.length>240||/[\r\n]/.test(data.text))return fail(400);
+          const result=await phoneReview.submit(data.id,data.text);
+          if(!await authorized())return fail(401);
+          return result?.ok===true?send(200,{ok:true}):fail(409);
+        }
+        if (path==='/api/activity') {
+          if(Object.keys(data).length)return fail(400);
+          return await authorized()?send(200,activity(slot)):fail(401);
+        }
         if (path==='/api/state') {
           const {available}=await discover();
           const freeMiB=Math.floor((await space())/1048576);
-          return await authorized()?send(200,{device:devices[slot],available,freeMiB}):fail(401);
+          return await authorized()?send(200,{device:devices[slot],phoneReview:slot==='phone',available,freeMiB,activity:activity(slot)}):fail(401);
         }
         if (data.confirm!==true || Object.keys(data).some(k=>!['project','task','confirm'].includes(k))) return fail(400);
         if (running) return fail(409);
         if (!limit(id,'runs',3)) return fail(429);
         running=true;
+        let started=false;
         const stop=new AbortController();
         const abort=()=>stop.abort();
         res.once('close',abort);
@@ -103,13 +126,25 @@ export function createWorkspace({registry,discover,space,now=Date.now}) {
           let plan;
           try {plan=await pipeline({project,task});} catch {return fail(400);}
           if (plan.missing.length) return fail(409);
+          let stage=0;
           const result=await pipeline({project,task,confirm:true,signal:stop.signal,
-            onStage:async()=>{ if (!await authorized()) stop.abort(); }});
+            onStage:async()=>{
+              if (!await authorized())return stop.abort();
+              started=true;
+              progress={phase:'running',stage:++stage,total:plan.stages.length};
+              expires=Infinity;
+            }});
           if (!await authorized()) return fail(401);
+          progress={phase:'completed'};
+          expires=now()+600000;
           return send(200,{state:result.state,final:result.final});
         } catch {
           return fail(stop.signal.aborted?401:503);
         } finally {
+          if(started&&progress.phase==='running'){
+            progress={phase:'stopped'};
+            expires=now()+600000;
+          }
           res.off('close',abort);
           running=false;
         }

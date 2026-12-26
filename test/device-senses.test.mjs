@@ -52,6 +52,20 @@ test('camera modes do not turn ordinary team requests or negatives into image sh
     ['셋이 카메라 화면을 검토해 줘','view-team'],['셋이 지금 보이는 거 분석하지 마',''],['사진 보내지 마','']
   ])assert.equal(deviceIntent(s),expected,s);
 });
+test('spoken laptop checks avoid both the camera and the voice chat fallback',async()=>{
+  const calls=[];
+  const api=assistant({prefs:{},pc:{},devices:{},converse:assert.fail,voiceDot:assert.fail,
+    relay:async(target,text)=>calls.push({target,text})});
+  for(const command of ['지금 화면 점검해 줘','노트북 화면 살펴보고 알아서 해 줘','지금 창 보고 문제를 찾아 줘']){
+    const text='팡팡아, '+command;
+    assert.equal(deviceIntent(text),'command',command);
+    await api.submit({text,voiceDot:true});
+    assert.deepEqual(calls.pop(),{target:'computer',text:command});
+  }
+  for(const text of ['카메라 화면 살펴봐 줘','아이패드 화면 살펴봐 줘','“화면 점검해 줘”라고 말하면 돼?']){
+    assert.notEqual(deviceIntent(text),'command',text);
+  }
+});
 test('only explicit review includes a short, screened, separately approved observation',async()=>{
   const topic='팡팡아, 셋이 카메라 화면을 검토해 줘';
   const responses=[],frame='private-pixels';

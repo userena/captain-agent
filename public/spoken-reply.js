@@ -4,6 +4,8 @@ export function spokenReply(text){
   const team=/^([0-3])\/3 응답\n/.exec(value);
   if(team){
     const lines=value.split('\n');
+    const decision=lines.find(line=>line.startsWith('팡팡이 판단 · '));
+    if(decision)return naturalKorean(decision.slice('팡팡이 판단 · '.length));
     const summary=lines.findLast(line=>line.startsWith('Codex · '))?.slice(8).trim();
     const checks=lines.find(line=>line.startsWith('캡틴 자동 검사 '));
     const warning=checks?.includes('실패')?'검사에서 문제가 나왔어요. ':checks?.includes('미확인')?'검사는 아직 확인이 안 됐어요. ':'';

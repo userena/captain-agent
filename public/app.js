@@ -741,7 +741,7 @@ function previewPose(mood){
 function settings(){
   const owner=state.admin;
   modal('설정',`
-    <p>GPT와 대화해요. “닷에게”로 비서에게 말을 전하고 “닷아, 컴퓨터 유즈로”로 Codex에 화면 작업을 맡길 수 있어요.</p>
+    <p>“팡팡아, 노트북 화면 좀 살펴봐 줘”라고 하면 Codex가 직접 확인해요. Dot에 말을 전하려면 “닷에게”로 시작하세요.</p>
     ${row('operations','운영실 · 서버와 배포','Network')}
     ${row('computers','내 컴퓨터 · Mac과 Windows','Laptop')}${row('concierge','대리 전화 · 예약','MessageCircle')}
     ${row('calendar','일정 관리','CalendarDays')}${row('routines','반복 작업','RefreshCw')}${row('companion','폰 · iPad 화면 연결','MonitorSmartphone')}
@@ -764,6 +764,8 @@ function settings(){
       ${field('dot','내 Dot 이메일',state.dot,'type="email" placeholder="이름@dotmail.com"')}
       <p>Dot 프로필에서 설정한 주소를 입력하면 전용 메일 초안을 열 수 있어요.</p>
       ${field('thread','Codex 대화 ID',owner.thread,'placeholder="기존 대화의 UUID" autocomplete="off"')}
+      ${field('dotUrl','내 Dot 대화 주소',state.dotUrl==='https://chatgpt.com/dots'?'':state.dotUrl,'type="url" placeholder="https://chatgpt.com/dots/…" autocomplete="off"')}
+      <p>자동 전달에는 한 대화의 전체 주소가 필요해요. 목록 주소는 사용할 수 없어요.</p>
       <p>${owner.cli?'Codex 명령 도구를 찾았어요. ID를 비우면 전달이 꺼져요.':'PC에서 Codex 명령 도구를 찾지 못했어요. 데스크톱 앱을 설치하고 다시 실행해 주세요.'}</p>
       <button class="primary">설정 저장</button>
     </form>`:'<p>Dot 이메일과 Codex 대화는 PC에서 설정할 수 있어요.</p>'}
@@ -849,24 +851,75 @@ async function controlStatus(){
     const status=await api('control-status');
     if(!mark.isConnected)return;
     mark.textContent=!status.configured?'노트북에서 Codex 작업 대화를 설정해 주세요.':
-      status.computerUse==='enabled'?'Codex 대화 설정됨 · 컴퓨터 유즈 켜짐':
+      status.computerUse==='enabled'?'Codex 대화 설정됨 · 컴퓨터 유즈 켜짐 · 설정만 확인했어요.':
       status.computerUse==='disabled'?'노트북의 Codex에서 컴퓨터 유즈를 켜 주세요.':'컴퓨터 유즈 설정을 확인하지 못했어요.';
   }catch{if(mark.isConnected)mark.textContent='노트북 연결 상태를 확인하지 못했어요.'}
 }
 
+const incidentLabels=new Map([
+  ['init',['초기화 실패','Codex에서 새 작업 대화를 연결한 뒤 연결 점검을 실행하세요.']],
+  ['queue',['대기열 등록 미확인','다시 요청하기 전에 노트북의 Codex 대기열을 확인하세요.']],
+  ['target',['Dot 대상 미확인','설정의 내 Dot 대화 주소와 로그인된 브라우저 탭을 확인하세요.']],
+  ['timeout',['응답 시간 초과','전송 여부를 확인할 수 없어요. 다시 보내기 전에 기존 대화를 확인하세요.']],
+  ['uncertain',['결과 미확인','원래 대화에서 전송 여부를 먼저 확인하세요.']],
+  ['ready',['초기화 성공','Dot 로그인과 실제 전송 여부는 별도로 확인해야 해요.']]
+]);
+async function showControlCheck(op='status'){
+  const panel=$('#controlCheck');
+  if(!state?.owner||!panel||!sheet.open)return;
+  const trigger=panel.querySelector('button'),mark=panel.querySelector('[role=status]');
+  trigger.disabled=true;
+  if(op==='start')mark.textContent='컴퓨터 유즈를 점검하고 있어요. Dot에 메시지를 보내지 않아요.';
+  try{
+    const {events,blocked,checking,persisted}=await api('control-check',{op});
+    if(!panel.isConnected||!sheet.open)return;
+    const latest=events[0],info=incidentLabels.get(latest?.code);
+    mark.textContent=(checking?'초기화 점검 중입니다. Dot에는 메시지를 보내지 않아요.':
+      (blocked?'반복 실패로 화면 작업과 Dot 전달을 중지했어요. 연결 점검에 성공하면 해제돼요. ':'')+
+      (info?'최근 기록 · '+info[0]+' ('+new Date(latest.at).toLocaleString('ko-KR')+'). '+info[1]:'Codex에 초기화 점검만 요청해요. 입력한 내용은 보내지 않아요.'))+
+      (persisted?'':' 기록 파일을 확인할 수 없어 이번 실행 중에만 기록해요.');
+    const log=panel.querySelector('details');
+    log.hidden=!events.length;
+    log.querySelector('summary').textContent='최근 기록 '+events.length+'건 · 초기화 실패 '+events.filter(e=>e.code==='init').length+'건';
+    const repeats=[];
+    for(const [code,[label,tip]] of incidentLabels){
+      if(code==='ready')continue;
+      const count=events.filter(e=>e.code===code).length;
+      if(count>=2)repeats.push(label+' '+count+'회 · '+tip);
+    }
+    log.querySelector('p').textContent=repeats.join(' ');
+    log.querySelector('ol').replaceChildren(...events.map(({code,at})=>{
+      const item=document.createElement('li');
+      item.textContent=new Date(at).toLocaleString('ko-KR')+' · '+(incidentLabels.get(code)?.[0]||'확인 필요');
+      return item;
+    }));
+    if(checking){
+      setTimeout(()=>{if(panel.isConnected)void showControlCheck()},3000);
+      return;
+    }
+  }catch(error){
+    mark.textContent=error.status===403||error.status===404?'연결 점검을 사용하려면 노트북의 Captain을 다시 시작하세요.':error.message;
+  }
+  trigger.disabled=false;
+}
 function delegate(text='',target='choice'){
   const computer=target==='computer'||target==='choice';
   const codex=target==='codex';
   modal(codex?'Codex에게 부탁하기':target==='dot'?'내 Dot에게 부탁하기':'컴퓨터 유즈',
     `${computer?`<p id="controlStatus" role="status">Codex 연결을 확인하고 있어요…</p>
     ${button('controlVoice','음성으로 화면 작업 요청','Mic','primary')}
-    <p>“계산기 열어 줘”처럼 한 가지 작업을 말하세요. 전송 전에는 “취소”라고 말해도 돼요. 답장이 늦으면 다시 보내기 전에 노트북의 Codex 대화에서 승인 요청을 확인하세요.</p>
+    <p>“계산기 열어 줘”처럼 한 가지 작업을 말하세요. “노트북 화면 좀 살펴봐 줘”라고 하면 화면을 바꾸지 않고 확인해요. 전송 전에는 “취소”라고 말하세요. 답장이 늦으면 노트북에서 승인 요청을 확인하세요.</p>
     <div id="localSpeech" hidden>
       ${button('localVoice','노트북에서 음성 인식','AudioLines','soft')}
       <p>기본 인식이 어려울 때 사용하세요. 최대 20초의 음성을 노트북에서 글로 바꾸고, 내용을 확인한 뒤 Codex에 요청합니다.</p>
     </div>
     <label><input type="checkbox" id="useComputer" checked> 입력한 작업에 컴퓨터 유즈 사용</label>
     <label><input id="passToDot" type="checkbox"> 입력한 요청을 먼저 내 Dot에도 전송</label>`:'<p>요청할 내용을 입력해 주세요.</p>'}
+    ${!codex&&state.owner?`<div id="controlCheck" class="stack">
+      <p role="status">최근 연결 기록을 확인하고 있어요.</p>
+      ${button('checkControl','연결 점검','RefreshCw','soft')}
+      <details hidden><summary>최근 기록</summary><p></p><ol></ol></details>
+    </div>`:''}
     <textarea id="task" maxlength="1400" aria-label="작업 내용" placeholder="예시) 내 PC에서 이번 주에 수정한 문서 목록을 정리해 줘">${safe(text)}</textarea>
     ${target!=='dot'?button('queue','노트북에 작업 요청','SquareTerminal','primary'):''}
     ${!codex?button('sendDot','내 Dot에 보내기','MessageCircle',target==='dot'?'primary':'soft')+button('draftDot','Dot에 전달할 내용 보기','Copy','soft'):''}
@@ -875,6 +928,7 @@ function delegate(text='',target='choice'){
     <a href="https://help.openai.com/en/articles/20001530-getting-started-with-your-dot" target="_blank" rel="noreferrer">Dot 연결 방법 보기 ↗</a>`);
   if(computer)void controlStatus();
   else if(!text)$('#task').focus();
+  if(!codex&&state.owner)void showControlCheck();
 }
 async function makeDraft(text){
   if(!text)return notify('전달할 내용을 입력해 주세요.');
@@ -947,6 +1001,7 @@ async function act(el){
   if(action==='computers')return computers.list();
   if(action==='operations')return actions.operations();
   if(action==='screenWork')return screenWork();
+  if(action==='checkControl')return showControlCheck('start');
   if(action==='localVoice'){
     if(busy)return notify('앞선 요청을 기다리고 있어요.');
     if(!window.isSecureContext)return voiceControls.setup();

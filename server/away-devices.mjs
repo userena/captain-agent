@@ -37,6 +37,7 @@ export function tailnet(status) {
 // Only the local console can issue a challenge or revoke another device.
 export function createRegistry({saved=[],save=()=>{},now=Date.now}={}) {
   const sessions = new Map(), pending = new Map();
+  const seen = new Map();
   for (const s of saved) {
     if (!s || !Object.hasOwn(devices,s.slot) || !validHash(s.id) || !validHash(s.key) ||
         (s.slot==='windows')!==(s.id===localMachine) || !Number.isSafeInteger(s.until) ||
@@ -49,6 +50,7 @@ export function createRegistry({saved=[],save=()=>{},now=Date.now}={}) {
     if (sessions.has(slot)) {
       save([...sessions.values()].filter(s=>s.slot!==slot));
       sessions.delete(slot);
+      seen.delete(slot);
     }
   }
   function issue(slot,id) {
@@ -74,6 +76,7 @@ export function createRegistry({saved=[],save=()=>{},now=Date.now}={}) {
       const next={slot,id,key:digest(token),until:now()+lifetime*1000};
       save([...sessions.values()].filter(s=>s.slot!==slot && s.until>now()).concat(next));
       sessions.set(slot,next);
+      seen.delete(slot);
       return name(id)+'='+token+'; Max-Age='+lifetime+flags(id);
     }
     return null;
@@ -87,6 +90,16 @@ export function createRegistry({saved=[],save=()=>{},now=Date.now}={}) {
     for (const s of sessions.values()) if (s.id===id && s.key===key && s.until>now()) return s.slot;
     return null;
   }
-  return {issue,pair,client,revoke,clear:id=>name(id)+'=; Max-Age=0'+flags(id),
+  function presence(slot) {
+    const time=now();
+    if(!(sessions.get(slot)?.until>time))throw new Error('기기 등록을 확인하세요.');
+    seen.set(slot,time);
+    return Object.entries(devices).map(([key,label])=>{
+      const registered=sessions.get(key)?.until>time;
+      const recent=registered&&seen.has(key)&&time-seen.get(key)<45000;
+      return {label,registered,recent};
+    });
+  }
+  return {issue,pair,client,revoke,presence,clear:id=>name(id)+'=; Max-Age=0'+flags(id),
     active:()=>[...sessions.values()].filter(s=>s.until>now()).map(s=>s.slot)};
 }

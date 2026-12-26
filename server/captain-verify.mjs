@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const files=[
   'test/voice-check.test.mjs','test/pang-team.test.mjs','test/desktop-relay.test.mjs',
+  'test/agent-incidents.test.mjs','test/relay-health.test.mjs','test/pang-decision.test.mjs',
   'test/avatar.test.mjs','test/speech.test.mjs','test/wake-word.test.mjs','test/dot-pipeline.test.mjs',
     'test/device-senses.test.mjs','test/team-director.test.mjs','test/voice-boundaries.test.mjs',
     'test/team-inbox.test.mjs','test/spoken-reply.test.mjs'

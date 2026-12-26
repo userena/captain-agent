@@ -38,6 +38,31 @@
         <strong id="device"></strong>
         <small id="space"></small>
       </div>
+      <div id="activity">
+        <p id="progress" role="status"></p>
+        <details>
+          <summary id="presence"></summary>
+          <ul id="roster"></ul>
+          <p>최근 45초 동안 작업 화면에 접속한 기기를 표시해요. 검토 상태만 공유하고 요청과 답변은 요청한 화면에서만 보여요.</p>
+        </details>
+      </div>
+      <details id="phoneReview" hidden>
+        <summary>휴대폰에서 클로드와 교차 검토</summary>
+        <p>요청을 확인한 뒤 클로드에 공유할 내용을 직접 골라 주세요. 자동으로 전송하지 않아요.</p>
+        <button id="fetchReview" type="button">검토 요청 확인</button>
+        <p id="phoneStatus" role="status"></p>
+        <form id="phoneForm" hidden autocomplete="off">
+          <p id="phonePrompt" dir="auto"></p>
+          <label for="phoneText">클로드의 검토 의견</label>
+          <input id="phoneText" type="text" maxlength="240" required spellcheck="false" aria-describedby="phoneLimit">
+          <p id="phoneLimit"></p>
+          <p>폰에서 직접 확인한 의견만 입력하세요. 개인 정보와 비밀번호는 빼 주세요. 검토 요청은 발급 후 150초 동안 유효해요.</p>
+          <div class="row">
+            <button type="button" id="closeReview">닫기</button>
+            <button type="submit" class="primary">팡팡이에 의견 전달</button>
+          </div>
+        </form>
+      </details>
       <div class="panel">
         <h1 id="heading" tabindex="-1">작업 요청</h1>
         <ol aria-label="처리 순서" class="stages">

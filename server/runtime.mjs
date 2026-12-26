@@ -5,6 +5,7 @@ import {createCompanion} from './companion.mjs';
 import {createMobileVoice} from './mobile-voice.mjs';
 import {createDirectChat} from './direct-chat.mjs';
 import {createDesktopRelay} from './desktop-relay.mjs';
+import {createRelayHealth} from './relay-health.mjs';
 import {createDesktopReview} from './desktop-review.mjs';
 import {createControlStatus} from './control-status.mjs';
 import {createScreenSpeech} from './screen-speech.mjs';
@@ -91,7 +92,9 @@ export function createRuntime({
   let prefs = validatePreferences({ ...defaults, ...readJSON(preferencesFile, {}) });
   const controlStatus=statusProbe??createControlStatus({cli,hasThread:()=>!!prefs.thread});
   const screenSpeech=createScreenSpeech({directory});
-  const desktop=createDesktopRelay({queue:task=>dispatch(cli,prefs.thread,task),read:readTaskReply});
+  const queue=task=>dispatch(cli,prefs.thread,task);
+  const health=createRelayHealth({directory,thread:()=>cli&&prefs.thread,queue,read:readTaskReply});
+  const desktop=createDesktopRelay({queue,read:readTaskReply,health});
   const calls=createCalls({provider:voiceProvider,enabled:allowCalls,review});
   const push=createPush({dataDir:directory});
   const monitor=createMonitor({dataDir:directory,getProfile:()=>prefs.profile,readJSON,writeJSON,push,storage});
@@ -279,8 +282,6 @@ export function createRuntime({
     const scope=id=>caller+':'+(/^[a-f0-9]{32}$/.test(id)?id:'default');
     async function voiceDot(text,id,tone){
       if(!local&&!secure)throw Error('음성 대화는 페어링한 HTTPS 화면에서 시작해 주세요.');
-      if(!/^https:\/\/chatgpt\.com\/dots\/[a-f0-9-]{36}~[a-f0-9]{32}$/.test(selected.dotUrl))
-        throw Error('PC에서 내 Dot 대화 주소를 설정해 주세요.');
       const manner=tone==='friend'?'가까운 친구처럼 다정한 반말로':tone==='polite'?'편안하고 다정한 해요체로':'평소 우리 말투로';
       const prompt='아이패드에서 팡팡이가 소리 내어 답하는 대화야. '+manner+' 바로 답해 줘. 보고서나 인사말 없이 자연스러운 한두 문장으로, 도구나 재전달은 쓰지 말아 줘. 내 말은 '+JSON.stringify(text);
       const result=await relay('dot',prompt);
@@ -288,7 +289,8 @@ export function createRuntime({
       return result;
     }
     const direct=cli&&selected.thread&&selected.dotUrl?directorFor({desktop,dotUrl:selected.dotUrl,caller,allowed,signal:cancel}):undefined;
-    return assistant({voiceDot:selected.dotUrl?voiceDot:undefined,orchestrate:(text,id,view)=>dotPipeline.command(text,{allowed,caller,view,deferTeam,scope:scope(id),review,signal:cancel,secure:local||secure,guest,conversation:id,direct}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+    const implement=!guest&&(local||secure)&&cli&&selected.thread?task=>relay('development',task):undefined;
+    return assistant({voiceDot:selected.dotUrl?voiceDot:undefined,orchestrate:(text,id,view)=>dotPipeline.command(text,{allowed,caller,view,deferTeam,scope:scope(id),review,signal:cancel,secure:local||secure,guest,conversation:id,direct,implement}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,
@@ -307,6 +309,7 @@ export function createRuntime({
     const next = updatePreferences(prefs, data);
     const nextWork = data.type==='work' ? createWork({repo:next.repo,profile:next.profile}) : work;
     writeJSON(preferencesFile, next);
+    if(prefs.thread!==next.thread)health.reset();
     work = nextWork;
     prefs = next;
     return { ok: true };
@@ -391,7 +394,9 @@ export function createRuntime({
         return computers.manage(data,[prefs.pcName,...createDevices(prefs).catalog().map(d=>d.name)]);
       }
     }, maintain: () => storage.maintain(),
-    access, verifyHome, getService, saveConfig, wifiStatus, stopWifi, resumeWifi, close,
+    access, verifyHome, getService, saveConfig, wifiStatus, stopWifi, resumeWifi,
+    controlCheck:health.check,
+    close(){health.reset();close()},
     openWifi: options => activate(true, options),
   };
 }

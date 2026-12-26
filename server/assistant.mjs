@@ -2,6 +2,7 @@ import {deviceIntent,sceneBrief} from '../public/device-senses.js';
 import {localQueue} from './local-queue.mjs';
 import {computerIntent} from './home-computers.mjs';
 import {screenIntent,screenAnswer} from './screen-intent.mjs';
+import {validDotUrl} from './desktop-relay.mjs';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -97,6 +98,11 @@ export function updatePreferences(prefs, request) {
       next.pcName = field('pcName');
       next.dot = field('dot').toLowerCase();
       next.thread = field('thread');
+      if(Object.hasOwn(request,'dotUrl')){
+        if(typeof request.dotUrl!=='string'||(field('dotUrl')&&!validDotUrl(field('dotUrl'))))
+          throw new Error('Dot 대화에서 복사한 전체 주소를 입력해 주세요. 목록이나 다른 사이트 주소는 사용할 수 없어요.');
+        next.dotUrl=field('dotUrl');
+      }
       break;
     case 'shelly':
       next.shelly.push({ name:field('name'), ip:field('ip'), type:field('kind'), channel:request.channel });
@@ -152,8 +158,7 @@ export function assistant({voiceDot,orchestrate,prefs, cli, pc = createPC({name:
         devices: [...await pc.list(), ...await devices.list(), ...(hosts?.list()??[])],
         ...(wake && {wake}),
         dot: prefs.dot, codex: Boolean(cli && prefs.thread),
-        dotUrl: /^https:\/\/chatgpt\.com\/dots\/[a-f0-9-]{36}~[a-f0-9]{32}$/.test(prefs.dotUrl)
-          ? prefs.dotUrl : 'https://chatgpt.com/dots',
+        dotUrl: validDotUrl(prefs.dotUrl)?prefs.dotUrl:'https://chatgpt.com/dots',
         ...(owner && { admin:{ pcName:prefs.pcName, repo:prefs.repo??'', profile:prefs.profile??'', thread:prefs.thread, cli:Boolean(cli),
           haUrl:prefs.homeAssistant?.url || '' } }),
       };

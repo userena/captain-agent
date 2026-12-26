@@ -1,3 +1,5 @@
+import {screenRequest} from '../public/screen-request.mjs';
+
 // Recognize a request from the user's current utterance only. Neither chat
 // history nor generated text can become input to Computer Use.
 const feature=/(?:컴퓨터|컴터)\s*유[즈스]|computer[\s-]*use(?![a-z])/i;
@@ -28,7 +30,7 @@ export function screenIntent(spoken,{explicit=false}={}){
   const recipient=/^(?:닷|도트|dot|코덱스|커덱스|codex)(?:에게|한테)\s/i.test(spoken);
   const named=feature.test(body);
   const use=cue.exec(body)??enCue.exec(body);
-  const ui=surface.test(body);
+  const ui=surface.test(task);
   const device=host.test(body);
   const subject=named||device&&control.test(body);
   // Preserve a message explicitly addressed to someone else, including
@@ -37,11 +39,13 @@ export function screenIntent(spoken,{explicit=false}={}){
     (!use||help.test(body)||capability.test(clean(body))&&!action(use[1])))return;
   if(!explicit&&(!named&&!device&&!ui||/^(?:유튜브|youtube\b)/i.test(body)))return;
   if(explicit&&!clean(body))return {kind:'clarify'};
-  if(quoted.test(body))return explicit?{kind:'clarify'}:undefined;
-  if(refusal.test(body))return {kind:'cancel'};
-  if(!explicit&&/에\s*대해\s*(?:얘기|이야기)|\btalk about\b/i.test(body))return;
-  if(subject&&help.test(body))return {kind:'help'};
   const work=use?use[1].trim():body;
+  const request=screenRequest(work);
+  if(quoted.test(body)&&request!=='write')return explicit?{kind:'clarify'}:undefined;
+  if(refusal.test(body)||use&&/^(?:대신|말고|빼고)/.test(work))return {kind:'cancel'};
+  if(!explicit&&/에\s*대해\s*(?:얘기|이야기)|\btalk about\b/i.test(body))return;
+  if(request)return {kind:'task',text:explicit||(!use&&task===spoken)?spoken:work};
+  if(subject&&help.test(body))return {kind:'help'};
   if(/^(?:can you see my (?:computer |laptop )?screen)$/i.test(clean(body))||
     device&&/(?:화면|모니터)(?:이|을)?\s*(?:보여|보이니|보여요|보이나요)$/.test(clean(body)))return {kind:'visibility'};
   const concrete=action(work)&&(ui||enVerb.test(work))&&!isBare(work);
@@ -80,8 +84,8 @@ export async function screenAnswer(kind,spoken,controlStatus,guest){
   if(status?.computerUse==='disabled')return answer('노트북의 Codex에서 컴퓨터 유즈가 꺼져 있어요. 기능을 켜고 다시 말씀해 주세요.',
     'Computer Use is turned off in Codex on your laptop. Please turn it on first.');
   const ready=status?.configured===true&&status.computerUse==='enabled';
-  const ko=ready?'노트북의 Codex에 컴퓨터 유즈가 켜져 있어요.':'지금은 노트북의 컴퓨터 유즈 설정을 확인하지 못했어요.';
-  const english=ready?'Computer Use is enabled in Codex on your laptop.':'I could not verify the Computer Use setting on your laptop.';
+  const ko=ready?'노트북의 Codex에 컴퓨터 유즈가 켜져 있어요. 실제 연결은 노트북에서 연결 점검으로 확인할 수 있어요.':'지금은 노트북의 컴퓨터 유즈 설정을 확인하지 못했어요.';
+  const english=ready?'Computer Use is enabled in Codex on your laptop. Use the connection check on the laptop to test the session.':'I could not verify the Computer Use setting on your laptop.';
   if(kind==='visibility')return answer(ko+' 지금 화면을 보고 있지는 않아요. 확인할 창을 말씀해 주세요.',
     english+' I am not viewing your screen now. Tell me which window to check.');
   return answer(ko+' “계산기 열어서 9 곱하기 6 눌러 줘”처럼 말씀해 주세요.'+(guest?' 노트북에 승인 요청이 뜨면 확인해 주세요.':''),

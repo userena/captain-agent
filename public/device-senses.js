@@ -1,4 +1,5 @@
 import {stripWakeWord} from './wake-word.mjs';
+import {screenRequest} from './screen-request.mjs';
 
 const installed=new WeakMap();
 export function probeLocalSpeech(host,lang){
@@ -53,7 +54,9 @@ export function measureView(video,doc){
 }
 
 export function deviceIntent(text){
+  if(screenRequest(text))return 'command';
   const s=stripWakeWord(text.normalize('NFKC')).replace(/[,.?!~…。\s]/gu,'');
+  if(/^(?:캡틴|팡팡이|captain)(?:앱|프로젝트|코드)/i.test(s)||/교차(?:검증|검토)/.test(s))return 'command';
   if(/^(?:기기|아이패드)(?:안)?에서만(?:카메라로?)?(?:봐|보자|켜줘)$/.test(s))return 'preview';
   if(/^(?:기기|아이패드)(?:에서|로)?(?:만)?(?:현재|지금)?(?:몇시야|시간알려줘)$/.test(s))return 'clock';
   if(/^(?:지금|여기|이거|이건|이게|이화면|화면|카메라|가운데|중앙|앞에|좀|화면의|는|은|에|가)*(?:무슨색이야|어떤색이야|색깔이뭐야|색알려줘|색깔알려줘|얼마나밝아|밝기어때|밝기알려줘|너무어두워|어두워|밝아)$/.test(s))return 'measure';

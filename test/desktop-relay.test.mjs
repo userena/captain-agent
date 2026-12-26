@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDesktopRelay } from '../server/desktop-relay.mjs';
+import { createDesktopRelay, validDotUrl } from '../server/desktop-relay.mjs';
 import { youtubeTask } from '../server/youtube.mjs';
 
 const owner='owner', visitor='guest:tablet';
@@ -33,11 +33,84 @@ test('Dot transfers exactly one literal message through a bounded logged-in UI t
   assert.match(task,/재전송하지/);
   assert.deepEqual(JSON.parse(task.split('\n').at(-1)),{message:request.text});
   assert.ok(reply.includes(result.receipt+'.txt'));
+});
+
+test('Dot and dispatch reject malformed or missing addresses without targeting the Dot list',async()=>{
+  const recorded=[];
+  const {send,queued}=fixture({health:{record:kind=>recorded.push(kind),assertReady:assert.fail,watch:assert.fail}});
+  assert.equal(validDotUrl(dotUrl),true);
   for(const invalid of ['https://example.invalid',dotUrl+'?next=private',dotUrl+'/other',dotUrl+'\nprivate',
-    dotUrl.replace('11111111','bad'),undefined]){
-    await send({...request,dotUrl:invalid});
-    assert.match(queued.at(-1),/https:\/\/chatgpt\.com\/dots\n/);
-    assert.doesNotMatch(queued.at(-1),/example\.invalid|private|\/other/);
+    'https://chatgpt.com/dots',dotUrl.replace('11111111','--------'),[dotUrl],undefined]){
+    assert.equal(validDotUrl(invalid),false);
+    for(const target of ['dot','dispatch']){
+      await assert.rejects(send({...request,target,dotUrl:invalid}),/Dot 대화 주소/);
+      assert.deepEqual(recorded.splice(0),['target']);
+    }
+  }
+  await assert.rejects(send({...request,dotUrl:undefined,authorized:()=>false}),/연결/);
+  assert.deepEqual(recorded,[]);
+  assert.deepEqual(queued,[]);
+});
+
+test('screen health gates only authorized Dot and computer tasks before queueing',async()=>{
+  let checks=0;
+  const health={async assertReady(){checks++;throw new Error('초기화 오류')},watch:assert.fail,record:assert.fail};
+  const {send,queued}=fixture({health});
+  await assert.rejects(send({...request,authorized:()=>false}),/연결/);
+  for(const target of ['dot','dispatch','computer'])await assert.rejects(send({...request,target}),/초기화 오류/);
+  assert.equal(queued.length,0);
+  await send({...request,target:'codex'});
+  await send(video);
+  assert.equal(checks,3);
+  assert.equal(queued.length,2);
+});
+
+test('Dot rechecks authorization and reserves rate slots after async readiness',async()=>{
+  let allowed=true;
+  const revoked=fixture({health:{async assertReady(){await Promise.resolve();allowed=false},watch:assert.fail,record:assert.fail}});
+  await assert.rejects(revoked.send({...request,authorized:()=>allowed}),/연결/);
+  assert.deepEqual(revoked.queued,[]);
+
+  const watched=[];
+  const {send,queued}=fixture({health:{async assertReady(){await Promise.resolve()},watch:id=>watched.push(id),record:assert.fail}});
+  const results=await Promise.allSettled(Array.from({length:9},()=>send(request)));
+  const rejected=results.filter(r=>r.status==='rejected');
+  assert.equal(rejected.length,1);
+  assert.match(rejected[0].reason.message,/1분/);
+  assert.equal(queued.length,8);
+  assert.equal(new Set(watched).size,8);
+});
+
+test('Dot queue results are observed once without re-sending, including on timeout',async()=>{
+  for(const target of ['dot','dispatch']){
+    for(const outcome of ['ok','timeout','writerActive','resumeUnconfirmed','uncertain','failed','revoked']){
+      const events=[];
+      let task;
+      const health={assertReady:()=>events.push('ready'),record:k=>events.push(k),watch:id=>events.push(id)};
+      const {send}=fixture({health,queue:async prompt=>{
+        events.push('send');
+        task=prompt;
+        if(outcome==='failed')throw new Error('private');
+        if(outcome==='timeout')throw Object.assign(new Error('private'),{code:'CAPTAIN_QUEUE_TIMEOUT'});
+        return {[outcome]:true};
+      }});
+      const pending=send({...request,target,authorized:()=>outcome!=='revoked'||!task});
+      if(outcome==='failed'||outcome==='revoked'){
+        await assert.rejects(pending,outcome==='failed'?/대기열/:/연결/);
+        assert.deepEqual(events,outcome==='failed'?['ready','send','queue']:['ready','send']);
+        continue;
+      }
+      const result=await pending;
+      assert.equal(result.type,'queued');
+      assert.equal(!!result.resumeUnconfirmed,outcome!=='ok');
+      assert.deepEqual(events,['ready','send',...(outcome==='timeout'?['queue']:[]),result.receipt]);
+      assert.ok(task.includes(result.receipt+'.txt'));
+      assert.match(task,/Chrome/);
+      assert.ok(task.includes('미전송. 컴퓨터 유즈 초기화 오류로 지정한 Dot 화면을 확인하지 못했습니다.'));
+      assert.ok(task.includes('미전송. Dot 대상을 확인하지 못했습니다.'));
+      assert.ok(task.includes('전송 여부 미확인. 재전송하지 않았습니다.'));
+      assert.deepEqual(JSON.parse(task.split('\n\n[Captain Agent 답장]')[0].split('\n').at(-1)),{message:request.text});
+    }
   }
 });
 
