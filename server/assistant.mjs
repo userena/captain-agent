@@ -120,7 +120,7 @@ export function updatePreferences(prefs, request) {
   return validatePreferences(next);
 }
 
-export function assistant({orchestrate,prefs, cli, pc = createPC({name:prefs.pcName}), devices = createDevices(prefs), queue = queueCommand, guard=powerGuard(), wake=null, guest=false, storage, work, organize,studio,agentPrefs,converse,relay,ops,hosts,controlStatus}) {
+export function assistant({voiceDot,orchestrate,prefs, cli, pc = createPC({name:prefs.pcName}), devices = createDevices(prefs), queue = queueCommand, guard=powerGuard(), wake=null, guest=false, storage, work, organize,studio,agentPrefs,converse,relay,ops,hosts,controlStatus}) {
   function screenTask(task){
     const video=relay&&parseYoutube(task);
     if(video&&video.action!=='panel')return relay('youtube',youtubeTask(video));
@@ -162,7 +162,7 @@ export function assistant({orchestrate,prefs, cli, pc = createPC({name:prefs.pcN
         return relay(request.target,text);
       }
       if(!request.route&&orchestrate){
-        const response=await orchestrate(spoken);
+        const response=await orchestrate(spoken,request.conversation);
         if(response)return response;
         const ui=/^(?:(?:닷|dot)(?:아|야)?[\s,]+)?(안티그래비티|antigravity|지피티|챗지피티|gpt|chatgpt)\s*화면에서[\s,:]+((?:컴퓨터\s*유즈|computer use).+)$/i.exec(spoken);
         if(ui){
@@ -244,6 +244,7 @@ export function assistant({orchestrate,prefs, cli, pc = createPC({name:prefs.pcN
       if (!intent || intent.route) {
         if(!intent&&!request.route){
           if(fallback)return screenTask(fallback);
+          if(request.voiceDot===true&&voiceDot)return voiceDot(spoken,request.conversation);
           if(!converse)return {type:'answer',reply:'노트북에서 대화 연결을 확인해 주세요.'};
           return {type:'answer',reply:await converse(spoken,request.conversation),motion:'nod'};
         }

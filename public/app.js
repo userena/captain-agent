@@ -250,7 +250,7 @@ async function api(endpoint,data={},signal) {
   const cancel=()=>abort.abort();
   if(signal?.aborted)cancel();
   else signal?.addEventListener('abort',cancel,{once:true});
-  const timeout=setTimeout(()=>abort.abort(),['command','vision','screen-speech','calls','operations','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?98000:24000);
+  const timeout=setTimeout(()=>abort.abort(),['command','vision','screen-speech','calls','operations','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?(endpoint==='command'?290000:98000):24000);
   try{
     const res=await fetch('/api/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Captain-Agent':'1'},body:payload,signal:abort.signal});
     if(!res.ok){
@@ -374,7 +374,8 @@ async function submit(request,clear=false,spokenTurn,visual=false){
   if(sheet.open)close();
   busy=true;$('#send').disabled=true;
   try{
-    const payload=request.route?request:{...request,conversation:conversation??=receipt()};
+    const payload=request.route?request:{...request,conversation:conversation??=receipt(),
+      ...(!visual&&spokenTurn!==undefined?{voiceDot:true}:{})};
     let result;
     if(visual){
       const {image,signal}=await sight.frame();
@@ -977,4 +978,4 @@ function openShortcut(){
 window.addEventListener('hashchange',openShortcut);
 refresh().then(()=>{checkReplies();alerts.load();openShortcut()});
 setInterval(()=>{if(!document.hidden&&state&&!offline.open&&!sheet.open&&!busy)refresh(true)},45000);
-setInterval(checkReplies,12000);
+setInterval(checkReplies,4000);

@@ -16,7 +16,7 @@ import {discoverCli} from '../server/pipeline-cli.mjs';
 import {createPipeline} from '../server/pipeline.mjs';
 
 const directory=fileURLToPath(new URL('../.local/',import.meta.url));
-const usage='node tools/captain-pipeline.mjs status | status dusklet | verify dusklet | gate dusklet | watch dusklet | terminal dusklet | ubuntu dusklet | dockerList dusklet | run-api dusklet --send | run-codex dusklet --send | demo | local | serve | preview <agent|dusklet> | run <agent|dusklet> --send';
+const usage='node tools/captain-pipeline.mjs status | quota dusklet | status dusklet | verify dusklet | gate dusklet | watch dusklet | terminal dusklet | ubuntu dusklet | dockerList dusklet | run-api dusklet --send | run-codex dusklet --send | demo | local | serve | preview <agent|dusklet> | run <agent|dusklet> --send';
 const run=promisify(execFile);
 async function network() {
   if (process.platform!=='win32') throw new Error();

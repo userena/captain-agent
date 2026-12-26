@@ -6,6 +6,11 @@ import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 
 export async function runDusklet(op,flag){
+  if(op==='quota'&&flag===undefined){
+    const {checkQuota}=await import('../server/dot-pipeline.mjs');
+    const q=await checkQuota();
+    return {overages:false,remaining5hPercent:Math.floor(100*q.short),remainingWeekPercent:Math.floor(100*q.week),ready:q.ready};
+  }
   const reviews=new Map([['run','review'],['run-codex','review-codex'],['run-api','review-api']]);
   if(reviews.has(op)?flag!=='--send':flag!==undefined||!['verify','status','gate','terminal','ubuntu','dockerList','watch'].includes(op))
     throw Error('잘못된 명령');

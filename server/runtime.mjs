@@ -275,7 +275,16 @@ export function createRuntime({
       if(action==='projectTest')throw new Error('프로젝트 테스트는 운영실에서 실행해 주세요.');
       await requireHome();return computers.run(id,action);
     }};
-    return assistant({ orchestrate:text=>dotPipeline.command(text,{allowed,caller,review,signal:cancel,secure:local||(!guest&&secure)}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+    const scope=id=>caller+':'+(/^[a-f0-9]{32}$/.test(id)?id:'default');
+    async function voiceDot(text,id){
+      if(!local&&!secure)throw Error('음성 대화는 페어링한 HTTPS 화면에서 시작해 주세요.');
+      if(!/^https:\/\/chatgpt\.com\/dots\/[a-f0-9-]{36}~[a-f0-9]{32}$/.test(selected.dotUrl))
+        throw Error('PC에서 내 Dot 대화 주소를 설정해 주세요.');
+      const result=await relay('dot',text);
+      if(!guest&&result.type==='queued'&&!result.resumeUnconfirmed)dotPipeline.remember(scope(id),text);
+      return result;
+    }
+    return assistant({voiceDot,orchestrate:(text,id)=>dotPipeline.command(text,{allowed,caller,scope:scope(id),review,signal:cancel,secure:local||(!guest&&secure)}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,

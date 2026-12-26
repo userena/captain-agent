@@ -9,6 +9,12 @@
     "node": ">=22.14.0"
   },
   "scripts": {
+    "captain:status": "node tools/captain-pipeline.mjs status dusklet",
+    "captain:quota": "node tools/captain-pipeline.mjs quota dusklet",
+    "captain:verify": "node tools/captain-pipeline.mjs verify dusklet",
+    "captain:gate": "node tools/captain-pipeline.mjs gate dusklet",
+    "captain:docker": "node tools/captain-pipeline.mjs dockerList dusklet",
+    "captain:check": "node --test test/pang-team.test.mjs test/dot-pipeline.test.mjs test/dusklet-harness.test.mjs test/pipeline-cli.test.mjs test/pipeline.test.mjs",
     "start": "node server/main.mjs",
     "test": "node --test test/*.test.mjs",
     "test:ui": "node test/browser.mjs",
