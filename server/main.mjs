@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { locateCodex } from './assistant.mjs';
 import { handler } from './http.mjs';
+import {createVoiceCheck} from './voice-check.mjs';
 import { createRuntime, port } from './runtime.mjs';
 import { prepareReplies } from './replies.mjs';
 
@@ -16,7 +17,8 @@ function showHome() {
 
 try {
   await prepareReplies();
-  const runtime = createRuntime({ cli: await locateCodex() });
+  const runtime = createRuntime({ cli: await locateCodex(),
+    voiceCheck:process.env.CAPTAIN_VOICE_CHECK==='1'?createVoiceCheck():undefined });
   const local = createServer(handler(runtime));
   local.listen(port, '127.0.0.1');
   await once(local, 'listening');

@@ -1,3 +1,5 @@
+import {createCaptainVerify} from './captain-verify.mjs';
+import {checksFor,checkSummary} from './team-director.mjs';
 import {conversational,teamReport} from './pang-team.mjs';
 import {locateCodex} from './assistant.mjs';
 import {execFile,spawn} from 'node:child_process';
@@ -64,7 +66,7 @@ export async function checkQuota(signal){
   const {stdout}=await exec(agy,[...baseline,'usage','--json'],{...opts,signal,timeout:25000});
   return quotaOf(JSON.parse(stdout));
 }
-async function standalone(op,task,signal){
+async function standalone(op,task,signal,quota=checkQuota){
   const cli=await discoverCli();
   // Validate the same way as a full pipeline, including private data checks.
   await createPipeline(cli)({project:'dusklet',task});
@@ -74,15 +76,15 @@ async function standalone(op,task,signal){
   const cwd=await mkdtemp(join(tmpdir(),'captain-agy-'));
   try{
     const env=Object.fromEntries(['LOCALAPPDATA','APPDATA','USERPROFILE','SystemRoot','TEMP','TMP','PATH','HOME'].map(k=>[k,process.env[k]]));
-    if(!(await checkQuota(signal)).ready)throw Error('quota');
+    try{if(!(await quota(signal)).ready)throw Error()}catch{throw Error('quota')}
     const job=exec(agy,[...baseline,'--model',op==='gemini-usage'?'gemini-4-neon-low':'gemini-helium-low','--no-server','--sandbox','--disable-slash-commands','--input-format','stream-json','--output-format','stream-json'],
       {...opts,timeout:85000,cwd,env,signal});
     job.child.stdin.on('error',()=>{});
     job.child.stdin.end(JSON.stringify({event:'user',message:{content:prompt}})+'\n');
-    const {stdout}=await job;
+    const {stdout}=await job.catch(error=>{throw Error(error.killed?'timeout':'model')});
     const results=stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line)).filter(e=>e.event==='result');
     const reply=results[0]?.result;
-    if(results.length!==1||reply?.status!=='SUCCESS'||typeof reply.response!=='string'||!reply.response.trim()||reply.response.length>8000)throw Error();
+    if(results.length!==1||reply?.status!=='SUCCESS'||typeof reply.response!=='string'||!reply.response.trim()||reply.response.length>8000)throw Error('result');
     return reply.response.trim();
   }finally{await rmdir(cwd).catch(()=>{});}
 }
@@ -94,7 +96,7 @@ function summarize(result){
   return result.review?.final||('커밋 '+result.head.slice(0,7)+' · 테스트 '+Object.values(result.passed).reduce((a,b)=>a+b,0)+'개 통과'+
     (result.action==='gate'?' · 배포 전 점검 완료. 푸시는 하지 않았어요.':''));
 }
-export function createDotPipeline({pipeline=createDusklet(),single=standalone,accounts=login,
+export function createDotPipeline({pipeline=createDusklet(),single=standalone,accounts=login,verify=createCaptainVerify(),finish,
   revision=async()=> (await exec('git',['rev-parse','HEAD'],{...opts,cwd:root})).stdout.trim()}={}){
   const results=new Map();
   function remember(scope,topic){
@@ -115,10 +117,17 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
     }catch{watch='자동 감시 오류. 저장소를 확인하세요.'}
     finally{running=false}
   }
-  async function command(text,{allowed,caller,scope=caller,review,signal,secure}){
+  async function command(text,{allowed,caller,scope=caller,review,signal,secure,guest=false,conversation,direct,view,deferTeam}){
     const parsed=recognize(text);
-    if(!parsed)return;
+    if(!parsed||view!==undefined&&parsed.op!=='team')return;
     if(!secure||!await allowed())throw Error('PC 또는 연결된 HTTPS에서 실행하세요.');
+    // Automatic home access can only ask for a reviewed, text-only team opinion.
+    // No inspection of saved work, sign-in, shell, deployment or device controls.
+    if(guest){
+      if(!/^[a-f0-9]{32}$/.test(conversation)||!['team','last'].includes(parsed.op))
+        throw Error('이 작업은 노트북에서 아이패드를 페어링한 뒤 요청해 주세요.');
+      scope='preview:'+caller+':'+conversation;
+    }
     const op=parsed.op==='review'&&single===standalone&&!existsSync(join(homedir(),'.gemini','oauth_creds.json'))?'team':parsed.op;
     let task=parsed.task;
     if(op==='quota'){
@@ -128,7 +137,8 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
     if(op==='watch')return answer(watch);
     const prev=results.get(scope);
     if(op==='last')return answer(prev?.reply&&prev.until>Date.now()?prev.reply:'최근 10분 안에 실행한 작업이 없어요.');
-    if(parsed.follow||parsed.empty){
+    if(view!==undefined)task+=' · 카메라 관찰 자료 '+JSON.stringify(view);
+    else if(parsed.follow||parsed.empty){
       if(!prev?.topic||prev.until<=Date.now())return answer('셋이 검토할 주제가 뭔가요? 예를 들어 “셋이 로그인 화면을 봐줘”라고 말해 주세요.');
       task=prev.topic;
     }
@@ -136,20 +146,45 @@ export function createDotPipeline({pipeline=createDusklet(),single=standalone,ac
     if(task&&(/@|https?:|[a-zA-Z0-9_-]{32,}/i.test(task)))return answer('민감정보를 지운 뒤 요청해 주세요.');
     if(task)await createPipeline({ask:async()=>{}})({project:'dusklet',task});
     if((task||text).length>275)throw Error('요청을 275자 이내로 줄여 주세요.');
+    if(running)return answer('다른 작업을 검토 중이에요. 결과를 기다려 주세요.');
     running=true;
+    let queued=false;
     try{
       const viaAgy=single===standalone&&!existsSync(join(homedir(),'.gemini','oauth_creds.json'));
-      const label=task?(op==='team'?(viaAgy?'Antigravity의 Neon·Helium과 Codex':'Gemini와 Antigravity, Codex'):op==='review'?'Google 및 OpenAI':op==='review-codex'?'OpenAI':op==='gemini'&&viaAgy?'Gemini (Antigravity 경유)':'Google')+'에 검토 요청 전송 · ':'';
+      const directed=op==='team'&&typeof direct==='function';
+      const autoCheck=op==='team'&&checksFor(task);
+      const label=(directed?'Dot 지휘 → ':'')+(autoCheck?'캡틴 자동 검사 · ':'')+(task?(op==='team'?(viaAgy?'Antigravity의 Neon·Helium과 Codex':'Gemini와 Antigravity, Codex'):op==='review'?'Google 및 OpenAI':op==='review-codex'?'OpenAI':op==='gemini'&&viaAgy?'Gemini (Antigravity 경유)':'Google')+'에 검토 요청 전송 · ':'');
+      if((label+(task||text)).length>320)return answer('승인창에서 전체 요청을 볼 수 있도록 조금 짧게 말해 주세요.');
       if((!['login','status'].includes(op)&&!await review({text:label+(task||text),target:'operation',caller,signal}))||!await allowed())return answer('승인되지 않아 실행하지 않았어요.');
-      const reply=op==='team'?await teamReport(task,{single,allowed,signal,viaAgy}):['loginGoogle','loginAgy'].includes(op)?await signIn(op):op==='login'?await accounts():['agy','gemini'].includes(op)?(op==='gemini'&&viaAgy?'Gemini (Antigravity 경유) · '+await single('gemini-usage',task,signal):await single(op,task,signal)):
-        summarize(await pipeline(op,{task,signal,onStage:()=>{}}));
-      if(!await allowed())throw Error();
-      const safe=reply.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g,'').slice(0,4000);
-      if(results.size>=32)results.delete(results.keys().next().value);
-      results.set(scope,{reply:safe,topic:task,until:Date.now()+600000});
-      return answer(safe);
-    }catch{return answer('처리를 완료하지 못했어요. 더스크렛 로그인 상태 또는 연결 상태를 확인해 주세요.')}
-    finally{running=false}
+      async function execute(){
+        const [plan,verification]=await Promise.all([
+          directed?direct(task).catch(()=>undefined):undefined,
+          autoCheck?verify({signal}).catch(()=>null).then(checkSummary):undefined
+        ]);
+        if(!await allowed()||signal?.aborted)throw Error();
+        const direction=plan?'Dot 지휘 · '+plan.name:directed?'Dot 응답 미확인 · 캡틴 기본 분담':'';
+        // Only coalesce quota checks within the same reviewed request.
+        let checked;
+        const worker=single===standalone?(id,t,abort)=>standalone(id,t,abort,signal=>checked??=checkQuota(signal)):single;
+        const reply=op==='team'?await teamReport(task,{single:worker,allowed,signal,viaAgy,finish,plan,verification}):['loginGoogle','loginAgy'].includes(op)?await signIn(op):op==='login'?await accounts():['agy','gemini'].includes(op)?(op==='gemini'&&viaAgy?'Gemini (Antigravity 경유) · '+await single('gemini-usage',task,signal):await single(op,task,signal)):
+          summarize(await pipeline(op,{task,signal,onStage:()=>{}}));
+        if(!await allowed())throw Error();
+        const report=op==='team'?[reply.split('\n')[0],direction,verification,...reply.split('\n').slice(1)].filter(Boolean).join('\n'):reply;
+        const safe=report.replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g,'').slice(0,4000);
+        if(results.size>=32)results.delete(results.keys().next().value);
+        results.set(scope,{reply:safe,topic:task,until:Date.now()+600000});
+        return answer(safe);
+      }
+      if(op==='team'&&deferTeam){
+        const receipt=deferTeam(async()=>{
+          try{return await execute()}finally{running=false}
+        });
+        queued=true;
+        return receipt;
+      }
+      return await execute();
+    }catch{return answer('처리를 완료하지 못했어요. 노트북의 로그인 상태와 연결을 확인해 주세요.')}
+    finally{if(!queued)running=false}
   }
   return {command,tick,remember};
 }

@@ -1,3 +1,4 @@
+import {directorFor} from './team-director.mjs';
 import {createDotPipeline} from './dot-pipeline.mjs';
 import {createCalendar} from './calendar.mjs';
 import {createCompanion} from './companion.mjs';
@@ -76,7 +77,7 @@ async function listen({ network, port, tls, handle }) {
 
 export function createRuntime({
   directory = fileURLToPath(new URL('../.local/', import.meta.url)),
-  cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
+  voiceCheck, cli = null, current = wifiNetwork, identify = wifiIdentity, bind = listen, fetchImpl = fetch,
   chat = createDirectChat({cli}),
   review = createDesktopReview(), dispatch = enqueue, readTaskReply, controlStatus:statusProbe,
   voiceProvider=createVoiceProvider(),allowCalls=process.env.CAPTAIN_ALLOW_KR_CALLS==='1',
@@ -235,7 +236,7 @@ export function createRuntime({
   // Also guard requests from the PC. Never send hub credentials to an address
   // on another network after roaming, even if it reuses the same private IPs.
   const dotPipeline=createDotPipeline();
-  function getService({ secure=false,guest = false, caller = 'owner', authorized = () => true, signal } = {}) {
+  function getService({ deferTeam,secure=false,guest = false, caller = 'owner', authorized = () => true, signal } = {}) {
     const binding = active;
     const selected = prefs;
     const requireHome = async () => {
@@ -276,15 +277,18 @@ export function createRuntime({
       await requireHome();return computers.run(id,action);
     }};
     const scope=id=>caller+':'+(/^[a-f0-9]{32}$/.test(id)?id:'default');
-    async function voiceDot(text,id){
+    async function voiceDot(text,id,tone){
       if(!local&&!secure)throw Error('음성 대화는 페어링한 HTTPS 화면에서 시작해 주세요.');
       if(!/^https:\/\/chatgpt\.com\/dots\/[a-f0-9-]{36}~[a-f0-9]{32}$/.test(selected.dotUrl))
         throw Error('PC에서 내 Dot 대화 주소를 설정해 주세요.');
-      const result=await relay('dot',text);
+      const manner=tone==='friend'?'가까운 친구처럼 다정한 반말로':tone==='polite'?'편안하고 다정한 해요체로':'평소 우리 말투로';
+      const prompt='아이패드에서 팡팡이가 소리 내어 답하는 대화야. '+manner+' 바로 답해 줘. 보고서나 인사말 없이 자연스러운 한두 문장으로, 도구나 재전달은 쓰지 말아 줘. 내 말은 '+JSON.stringify(text);
+      const result=await relay('dot',prompt);
       if(!guest&&result.type==='queued'&&!result.resumeUnconfirmed)dotPipeline.remember(scope(id),text);
       return result;
     }
-    return assistant({voiceDot:selected.dotUrl?voiceDot:undefined,orchestrate:(text,id)=>dotPipeline.command(text,{allowed,caller,scope:scope(id),review,signal:cancel,secure:local||(!guest&&secure)}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+    const direct=cli&&selected.thread&&selected.dotUrl?directorFor({desktop,dotUrl:selected.dotUrl,caller,allowed,signal:cancel}):undefined;
+    return assistant({voiceDot:selected.dotUrl?voiceDot:undefined,orchestrate:(text,id,view)=>dotPipeline.command(text,{allowed,caller,view,deferTeam,scope:scope(id),review,signal:cancel,secure:local||secure,guest,conversation:id,direct}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,
@@ -332,7 +336,7 @@ export function createRuntime({
         const url = `${tls ? 'https' : 'http'}://${network.address}:${port}/`;
         const binding = { network, identity, url, checked: Date.now(), cancel: new AbortController(), guard:powerGuard() };
         const handle = handler({
-          network, access, monitor, routines, calendar, companion, mobileVoice, computers, calls, operations, controlStatus, screenSpeech, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
+          network, access, voiceCheck, monitor, routines, calendar, companion, mobileVoice, computers, calls, operations, controlStatus, screenSpeech, getService, taskReplies:desktop.replies, verifyHome: fresh => verifyHome(fresh, binding),
           automatic: () => auto && active === binding,
         });
         const server = await bind({ network, port, tls, handle });
@@ -381,7 +385,7 @@ export function createRuntime({
   }
 
   return {
-    dotPipeline,monitor, routines, calendar, companion, mobileVoice, calls, operations, controlStatus, screenSpeech, computers:{
+    dotPipeline,voiceCheck,monitor, routines, calendar, companion, mobileVoice, calls, operations, controlStatus, screenSpeech, computers:{
       async manage(data){
         if(data.op==='add'&&!await verifyHome())throw new Error(homeError);
         return computers.manage(data,[prefs.pcName,...createDevices(prefs).catalog().map(d=>d.name)]);

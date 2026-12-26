@@ -1,3 +1,4 @@
+import {spokenReply} from '../public/spoken-reply.js';
 import {chromium} from 'playwright-core';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
@@ -199,7 +200,8 @@ try {
     assert.equal(request.text,text);
     assert.equal(request.route,undefined);
     const body=await response.json();
-    await page.waitForFunction(reply=>window.spoken===reply,body.reply);
+    await page.waitForFunction(reply=>window.spoken===reply,spokenReply(body.reply));
+    assert.equal(await $('#answer').textContent(),body.reply);
     await page.waitForFunction(()=>document.querySelector('#stage').dataset.mood==='listening');
     assert.equal(await $('#sheet').isVisible(),false);
     return body;

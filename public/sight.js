@@ -20,6 +20,7 @@ export function sightIntent(text){
 export function createSight({modal,button,notify,avatar,ask,setup,stopReading,listen,observe}){
   const sheet=document.querySelector('#sheet');
   const status=document.querySelector('#eyeStatus');
+  let deviceOnly=false;
   let generation=0,request,starting=false;
   let watching=false,settle,nextAt=0;
   function indicate(){
@@ -27,7 +28,7 @@ export function createSight({modal,button,notify,avatar,ask,setup,stopReading,li
     status.querySelector('span').textContent=(camera.facing==='user'?'전면':'후면')+(watching?' · 자동 보기':' 카메라 켜짐');
   }
   function describeChange(){
-    if(!watching||!camera.active||sheet.open||document.hidden||Date.now()<nextAt)return;
+    if(deviceOnly||!watching||!camera.active||sheet.open||document.hidden||Date.now()<nextAt)return;
     if(observe())nextAt=Date.now()+60000;
   }
   const camera=createEyes({
@@ -39,7 +40,7 @@ export function createSight({modal,button,notify,avatar,ask,setup,stopReading,li
       if(watching&&Date.now()>=nextAt){clearTimeout(settle);settle=setTimeout(describeChange,1100)}
     },
     onChange({active}){
-      if(!active){watching=false;clearTimeout(settle);request?.abort();request=null}
+      if(!active){deviceOnly=false;watching=false;clearTimeout(settle);request?.abort();request=null}
       indicate();
     }
   });
@@ -49,12 +50,22 @@ export function createSight({modal,button,notify,avatar,ask,setup,stopReading,li
   }
   async function frame(){
     request?.abort();
+    if(deviceOnly)throw Error('기기 안에서만 보는 중이에요. 사진을 보내려면 카메라를 껐다가 다시 켜 주세요.');
     const job=request=new AbortController();
     const image=await camera.capture();
     if(job.signal.aborted||!camera.active)throw new DOMException('카메라를 껐어요.','AbortError');
     return {image,signal:job.signal};
   }
+  async function devicePreview(){
+    stop();
+    const id=generation;
+    await camera.start('environment');
+    if(id!==generation||document.hidden||!camera.active)throw new DOMException('카메라 요청 취소','AbortError');
+    deviceOnly=true;
+    indicate();
+  }
   function open(question='지금 뭐가 보여?'){
+    if(deviceOnly)return notify('기기에서 색과 밝기를 살피고 있어요. 전환하려면 카메라를 꺼 주세요.');
     if(!window.isSecureContext)return setup();
     stopReading();
     const id=++generation;
@@ -123,6 +134,7 @@ export function createSight({modal,button,notify,avatar,ask,setup,stopReading,li
     };
   }
   async function control(intent,text){
+    if(deviceOnly&&intent!=='off')throw Error('기기 안에서만 보는 중이에요. 모드를 바꾸려면 카메라를 먼저 꺼 주세요.');
     if(intent==='off'){stop();notify('카메라를 껐어요.');return}
     if(intent==='flip'&&camera.active){
       const which=/후면|뒤\s*카메라/.test(text)?'environment':/전면|앞\s*카메라/.test(text)?'user':camera.facing==='user'?'environment':'user';
@@ -132,5 +144,5 @@ export function createSight({modal,button,notify,avatar,ask,setup,stopReading,li
     }
     open(intent==='see'?text:undefined);
   }
-  return {open,stop,frame,control,get active(){return camera.active},get watching(){return watching}};
+  return {open,stop,devicePreview,measure:camera.measure,get deviceOnly(){return deviceOnly},frame,control,get active(){return camera.active},get watching(){return watching}};
 }

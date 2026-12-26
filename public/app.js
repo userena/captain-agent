@@ -3,6 +3,8 @@ import {createOperationsPanel} from './operations.js';
 import {createConcierge} from './concierge.js';
 import {deviceCalendar,calendarIntent} from './calendar-core.js';
 import {createVoiceControls} from './voice-controls.js';
+import {spokenReply} from './spoken-reply.js';
+import {deviceIntent,probeLocalSpeech,reading} from './device-senses.js';
 import {createSight,sightIntent} from './sight.js';
 import {stripWakeWord,wakeAnswer} from './wake-word.mjs';
 import {createRoutinesPanel} from './routines.js';
@@ -14,7 +16,7 @@ import {createStudioPanel} from './studio.js';
 import {createAlerts} from './monitor.js';
 import {createActions} from './actions.js';
 import icons from './icons.js';
-import {createSpeech,createConversation} from './speech.js';
+import {createSpeech,createConversation,createReplyInbox} from './speech.js';
 import {createScreenRecorder} from './screen-speech.js';
 import {createAvatar} from './avatar.js';
 
@@ -49,11 +51,12 @@ function notify(text) {
   timer=setTimeout(()=>$('#toast').hidden=true,4800);
 }
 const avatar=createAvatar({
-  mount:$('.avatar'),stage:$('#stage'),notify,voiceChoice:lang=>pref('voice.'+lang,''),
+  mount:$('.avatar'),stage:$('#stage'),notify,voiceChoice:lang=>pref('voice.'+lang,''),voiceRate:()=>pref('voice.rate',0.96),
   onMood(mood){$('#mood span').textContent=moodLabels[mood];$('#reaction').textContent=reactions[mood]||'';},
 });
 let locale=pref('recognition','ko-KR')==='en-US'?'en-US':'ko-KR';
 function languageUI(){
+  void probeLocalSpeech(window,locale);
   const en=locale==='en-US', btn=$('#speechLanguage');
   btn.textContent=en?'EN':'한국어';
   btn.lang=input.lang=locale;
@@ -105,12 +108,23 @@ const talk=createConversation({
       if(!command||/^(?:취소|아니|그만|멈춰|stop|cancel|never mind)[.!? ]*$/i.test(command))return caption('화면 요청을 취소했어요.');
       return submit({route:'handoff',target:'computer',text:command},false,voiceTurn);
     }
+    const tone=/^(?:말투를?\s*)?(?:좀\s*|조금\s*)?(?:더\s*)?(친구처럼|친근하게|편하게|반말로|존댓말로|존대말로|원래대로|원래 말투로)\s*(?:말해|얘기해|바꿔|해)\s*(?:줘|주세요)?[.!? ]*$/.exec(command);
+    if(tone){
+      const value=tone[1].startsWith('존')?'polite':tone[1].startsWith('원')?'auto':'friend';
+      save('voice.tone',value);
+      return respond(text,value==='friend'?'응, 이제 편하게 얘기하자.':value==='polite'?'좋아요. 이제 존댓말로 얘기할게요.':'원래 말투로 돌아왔어요.',{transient:true});
+    }
     if(localAction(text)||cameraAction(text))return;
     if(!command){
       const {reply,motion}=wakeAnswer(text);
       return respond(text,reply,{motion});
     }
     const phrase=command.replace(/[.!? ]+$/,'');
+    if(/^(?:팡팡아\s*)?(?:말(?:을|투|하는 속도)?\s*)?(?:좀\s*|조금\s*)?(?:천천히|느리게|빠르게|빨리|보통 속도로|원래 속도로)\s*(?:말해|얘기해|해)\s*(?:줘|주세요)?$/.test(phrase)){
+      const speed=/천천히|느리게/.test(phrase) ? .84 : /빠르게|빨리/.test(phrase) ? 1.08 : .96;
+      save('voice.rate',speed);
+      return respond(text,speed<.9?'좋아요. 천천히 말할게요.':speed>1?'조금 더 빠르게 얘기할게요.':'이제 원래 속도로 말할게요.',{transient:true});
+    }
     if(/^(?:목소리|음성)(?:\s*(?:설정|변경|바꿔|바꾸기)(?:\s*줘)?)$|^(?:change voice|voice settings)$/i.test(phrase))return voiceControls.picker();
     if(/^(?:(?:팡팡이만|캐릭터)\s*)?전체\s*화면(?:으로)?(?:\s*(?:해|바꿔)(?:\s*줘)?)?$|^full ?screen$/i.test(phrase)){
       if(!solo())focusCaptain();
@@ -195,7 +209,30 @@ const sight=createSight({modal,button,notify,avatar,setup:()=>voiceControls.setu
     return true;
   }});
 function cameraAction(text,typed=false){
+  const local=deviceIntent(text);
+  if(local==='command')return false;
+  if(local==='view-team'){
+    if(!sight.active||sight.deviceOnly){
+      respond(text,sight.deviceOnly?'기기 안에서만 보고 있어요. 팀에 보여주려면 카메라를 껐다가 다시 켜 주세요.':'먼저 카메라를 켜고 다시 부탁해 주세요.');
+      return true;
+    }
+    if(busy){notify('앞선 요청을 마친 뒤 다시 말씀해 주세요.');talk.resume();return true}
+    void submit({text},typed,typed?undefined:voiceTurn,'team');
+    return true;
+  }
+  if(local){
+    if(typed)draft('');
+    const turn=voiceTurn;
+    const say=reply=>{if(turn===voiceTurn&&!document.hidden)respond(text,reply,{transient:true})};
+    if(local==='preview'){
+      sight.devicePreview().then(()=>say('기기 안에서만 볼게요. 화면 중앙 색이나 밝기를 물어보세요.'),
+        err=>{if(err.name!=='AbortError')say(err.message)});
+    }else if(local==='clock')say(new Date().toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'})+'예요.');
+    else try{say(reading(sight.measure()))}catch(error){say(error.message)}
+    return true;
+  }
   const intent=sightIntent(text);
+  if(sight.deviceOnly&&intent&&intent!=='off'){respond(text,'기기 안에서만 보고 있어요. 색이나 밝기를 물어보거나 “카메라 꺼”라고 말해 주세요.',{transient:true});return true}
   if(!intent)return false;
   if(intent==='see'&&sight.active){
     if(busy){notify('앞선 요청을 마친 뒤 다시 물어봐 주세요.');talk.resume();return true}
@@ -250,7 +287,7 @@ async function api(endpoint,data={},signal) {
   const cancel=()=>abort.abort();
   if(signal?.aborted)cancel();
   else signal?.addEventListener('abort',cancel,{once:true});
-  const timeout=setTimeout(()=>abort.abort(),['command','vision','screen-speech','calls','operations','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?(endpoint==='command'?290000:98000):24000);
+  const timeout=setTimeout(()=>abort.abort(),['command','vision','screen-speech','calls','operations','routines','work','storage','organize','agents','dev','database','apple'].includes(endpoint)?(endpoint==='command'||endpoint==='vision'?360000:98000):24000);
   try{
     const res=await fetch('/api/'+endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Captain-Agent':'1'},body:payload,signal:abort.signal});
     if(!res.ok){
@@ -343,19 +380,26 @@ function log(text,reply,receipt){
   history=[entry,...history.filter(x=>!receipt||x.receipt!==receipt)].slice(0,40);
   save('history',history);
 }
-function respond(text,reply,{error=false,receipt,read=true,motion}={}){
+function audioReceipt(id,audio){
+  if(id)void api('voice-check',{id,audio}).catch(()=>{});
+}
+function respond(text,reply,{error=false,receipt,read=true,motion,voiceCheck,transient=false}={}){
   $('#question').textContent=text;
   $('#answer').textContent=reply;
   $('#response').hidden=false;
-  log(text,reply,receipt);
+  if(!transient)log(text,reply,receipt);
   avatar.set(error?'error':'happy');
   if(motion)avatar.react(motion);
   if(voice&&read){
-    avatar.speak(reply,ok=>{
+    const line=spokenReply(reply);
+    if(solo())caption(line);
+    avatar.speak(line,ok=>{
+      audioReceipt(voiceCheck,ok?'ended':'failed');
       if(!ok&&solo())caption(reply);
-      if(!sheet.open&&!document.hidden)talk.resume();
+      if(ok&&inbox.playNext(true))return;
+      if(!sheet.open&&!document.hidden&&!offline.open)talk.resume();
     });
-  }else{if(solo())caption(reply);talk.resume()}
+  }else{audioReceipt(voiceCheck,'muted');if(solo())caption(reply);talk.resume()}
 }
 function draft(value){speech.cancel();input.value=value;input.dispatchEvent(new Event('input'))}
 input.addEventListener('input',()=>{input.style.height='24px';input.style.height=Math.min(input.scrollHeight,96)+'px'});
@@ -374,10 +418,15 @@ async function submit(request,clear=false,spokenTurn,visual=false){
   if(sheet.open)close();
   busy=true;$('#send').disabled=true;
   try{
-    const payload=request.route?request:{...request,conversation:conversation??=receipt(),
-      ...(!visual&&spokenTurn!==undefined?{voiceDot:true}:{})};
+    const payload=request.route?request:{...request,teamInbox:true,conversation:conversation??=receipt(),
+      ...(!visual&&spokenTurn!==undefined?{voiceDot:true,tone:pref('voice.tone','auto')}:{})};
     let result;
-    if(visual){
+    if(visual==='team'){
+      const {image,signal}=await sight.frame();
+      if(interrupted())return;
+      result=await api('vision',{...payload,frame:image,reviewView:true},signal);
+      if(signal.aborted)throw new DOMException('카메라를 껐어요.','AbortError');
+    }else if(visual){
       const {image,signal}=await sight.frame();
       result=await api('vision',{...payload,frame:image},signal);
       if(signal.aborted)throw new DOMException('카메라를 껐어요.','AbortError');
@@ -386,6 +435,7 @@ async function submit(request,clear=false,spokenTurn,visual=false){
       if(clear&&input.value.trim()===request.text)draft('');
       // Never open a confirmation or speak over the new utterance.
       const reply=result.reply||'추가 확인이 필요한 요청이에요. 진행하려면 다시 말씀해 주세요.';
+      audioReceipt(result.voiceCheck,'interrupted');
       log(request.text,reply,result.receipt);
       if(!result.reply&&!document.hidden)(solo()?caption:notify)(reply);
       if(result.type==='action')refresh(true);
@@ -403,7 +453,7 @@ async function submit(request,clear=false,spokenTurn,visual=false){
       delegate(result.text,result.target);
     } else {
       if(clear&&input.value.trim()===request.text)draft('');
-      respond(request.text,result.reply,{receipt:result.receipt,motion:result.motion});
+      respond(request.text,result.reply,{receipt:result.receipt,motion:result.motion,voiceCheck:result.voiceCheck});
       if(result.type==='action')refresh(true);
     }
   }catch(e){
@@ -812,24 +862,36 @@ async function makeDraft(text){
     log(text,'Dot 메일 초안을 요청했어요. 메일 앱에서 전송을 확인하세요.',id);
   };
 }
+// Persist completed replies before trying to read them. A poll can finish
+// during a command, speech playback, a microphone restart or an open dialog.
+const inbox=createReplyInbox({
+  entries:()=>history,
+  save:()=>save('history',history),
+  audience:()=>state?.paired===false?'guest':'paired',
+  canPlay(afterSpeech){
+    if(!state||busy||sheet.open||offline.open||document.hidden||avatar.speaking)return false;
+    if(!talk.active)return !$('#mic').classList.contains('listening');
+    return afterSpeech&&!talk.listening||talk.pauseForReply();
+  },
+  deliver(item){
+    history=history.filter(h=>h!==item);
+    respond(item.text,item.reply,{voiceCheck:item.voiceCheck});
+  }
+});
 let polling=false;
 async function checkReplies(){
   if(!state||offline.open||document.hidden||polling)return;
+  inbox.playNext();
   const guest=state.paired===false;
   const pending=history.filter(h=>h.receipt&&(!guest||Date.now()-h.at<600000));
   if(!pending.length)return;
   polling=true;
   try{
-    const {replies}=await api(guest?'task-replies':'replies',{ids:pending.map(h=>h.receipt)});
-    if(!state||document.hidden||offline.open||guest!==(state.paired===false))return;
-    for(const h of pending.reverse()){
-      const reply=replies[h.receipt];
-      if(!reply||!history.includes(h))continue;
-      history=history.filter(item=>item!==h);
-      if(busy||sheet.open||(talk.active?!talk.pauseForReply():$('#mic').classList.contains('listening'))){
-        log(h.text,reply);(solo()?caption:notify)(solo()?reply:'새 답장이 도착했어요. 작업 기록에서 확인하세요.');
-      }else respond(h.text,reply);
-    }
+    const {replies,traces}=await api(guest?'task-replies':'replies',{ids:pending.map(h=>h.receipt)});
+    if(!state||offline.open||guest!==(state.paired===false))return;
+    for(const item of pending)if(traces?.[item.receipt])item.voiceCheck=traces[item.receipt];
+    inbox.receive(pending,replies);
+    inbox.playNext();
   }catch{/* Resume on the next foreground poll. */}finally{polling=false}
 }
 function historyPage(){

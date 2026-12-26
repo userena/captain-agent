@@ -141,7 +141,8 @@ function installed(list,locale) {
     if (lang?.split('-')[0]!==family) continue;
     const name=voice.name?.trim() || (family==='ko'?'한국어 기본 음성':'English voice');
     const id=voice.voiceURI?.trim() || lang+'/'+name;
-    const rank=(lang===locale?0:2)+(voice.default?0:1);
+    const quality=/premium|프리미엄/i.test(name+' '+id)?0:/enhanced|고품질|향상된/i.test(name+' '+id)?1:2;
+    const rank=(lang===locale?0:10)+(family==='ko'?quality*2:0)+(voice.default?0:1);
     if (!unique.has(id)||rank<unique.get(id).rank) unique.set(id,{id,name,lang,voice,rank});
   }
   const choices=[...unique.values()].sort((a,b)=>a.rank-b.rank);
@@ -155,7 +156,29 @@ function installed(list,locale) {
   return choices;
 }
 
-export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () => '' }) {
+// Keep long reports in short utterances with a single local voice. Prefer
+// sentence or word boundaries and never cut through a surrogate pair.
+function speechChunks(text) {
+  const chars=Array.from(text.trim());
+  const chunks=[];
+  for(let start=0; start<chars.length;){
+    let end=Math.min(start+140,chars.length);
+    if(end<chars.length){
+      let space=0;
+      for(let i=end-1;i>=start+60;i--){
+        if(/[.!?。！？\n]/.test(chars[i])){end=i+1;space=0;break}
+        if(!space&&/\s/.test(chars[i]))space=i+1;
+      }
+      if(space)end=space;
+    }
+    const chunk=chars.slice(start,end).join('').trim();
+    if(chunk)chunks.push(chunk);
+    start=end;
+  }
+  return chunks;
+}
+
+export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () => '', voiceRate = () => .96 }) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -327,6 +350,8 @@ export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () =>
     }
     const english=!/[가-힣]/.test(text)&&/[a-z]/i.test(text);
     const locale=english?'en-US':'ko-KR';
+    const chunks = speechChunks(text);
+    let index = 0;
     const current = {};
     voice = current;
     const fail = () => {
@@ -358,36 +383,45 @@ export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () =>
         if (!selected) return fail();
         current.detach?.();
         clearTimeout(current.timer);
-        const utterance = new window.SpeechSynthesisUtterance(text.trim());
-        utterance.voice = selected.voice;
-        utterance.lang = selected.lang;
-        utterance.pitch = 1.08;
-        utterance.rate = 1;
-        utterance.onboundary=()=>{if(voice===current)lastWord=Date.now()};
-        utterance.onend = () => {
-          if (voice !== current) return;
-          clearTimeout(current.timer);
-          voice = null;
-          prepared=true;
-          set('happy');
-          done?.(true);
-        };
-        utterance.onerror = event => {
-          if (voice !== current) return;
-          if (['canceled', 'cancelled', 'interrupted'].includes(event?.error)) return set('idle');
-          fail();
-        };
-        // Keep the utterance alive and recover from a browser that drops callbacks.
         current.synth = synth;
-        current.utterance = utterance;
-        current.timer = setTimeout(fail, 9000);
-        utterance.onstart = () => {
+        function speakChunk() {
           if (voice !== current) return;
-          clearTimeout(current.timer);
-          current.timer = setTimeout(fail, 9000 + 500 * text.length);
-        };
+          const chunk = chunks[index++];
+          const utterance = new window.SpeechSynthesisUtterance(chunk);
+          const active = () => voice === current && current.utterance === utterance;
+          utterance.voice = selected.voice;
+          utterance.lang = selected.lang;
+          utterance.pitch = 1;
+          const rate=voiceRate();
+          utterance.rate = !english&&[.84,.96,1.08].includes(rate)?rate:1;
+          utterance.onboundary=()=>{if(active())lastWord=Date.now()};
+          utterance.onend = () => {
+            if (!active()) return;
+            clearTimeout(current.timer);
+            current.utterance = null;
+            if (index < chunks.length) {
+              try { speakChunk(); } catch { fail(); }
+              return;
+            }
+            voice = null;
+            prepared=true;
+            set('happy');
+            done?.(true);
+          };
+          // Explicit stops already clear 'voice'. A cancellation from the OS
+          // still needs to finish this turn and release the microphone.
+          utterance.onerror = () => { if (active()) fail(); };
+          current.utterance = utterance;
+          current.timer = setTimeout(fail, 9000);
+          utterance.onstart = () => {
+            if (!active()) return;
+            clearTimeout(current.timer);
+            current.timer = setTimeout(fail, 9000 + 500 * chunk.length);
+          };
+          synth.speak(utterance);
+        }
         set('speaking');
-        synth.speak(utterance);
+        speakChunk();
       } catch { fail(); }
     }
     start();
@@ -438,6 +472,7 @@ export function createAvatar({ mount, stage, notify, onMood, voiceChoice = () =>
   }
 
   return {
+    get speaking() { return !!voice; },
     set, speak, voices, prepareVoice, react, stop: () => { endPreparation(true); set('idle'); },
     load: url => enqueue(() => load(url)),
     custom: (file, slot = 'idle') => enqueue(() => custom(file, slot)),

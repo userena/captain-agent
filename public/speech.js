@@ -1,3 +1,4 @@
+import {preferLocalSpeech,refreshSpeech} from './device-senses.js';
 import {stripWakeWord} from './wake-word.mjs';
 
 // One utterance edits the draft. Sending always stays with the user.
@@ -37,6 +38,7 @@ export function createSpeech({ input, onListening, notify, onHear=()=>{}, langua
     try {
       const mic = new Recognition();
       mic.lang = language()==='en-US'?'en-US':'ko-KR';
+      preferLocalSpeech(mic,Recognition);
       mic.continuous = false;
       mic.interimResults = false;
       mic.onspeechstart=()=>{if(active===mic)onHear()};
@@ -58,6 +60,7 @@ export function createSpeech({ input, onListening, notify, onHear=()=>{}, langua
       };
       mic.onerror = ({ error }) => {
         if (!finish(mic)) return;
+        if(error==='language-not-supported')refreshSpeech(Recognition,mic.lang);
         fallback(error === 'not-allowed' ? '마이크 접근이 허용되지 않았어요.' : undefined);
       };
       mic.onend = () => {
@@ -127,6 +130,7 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
       listening=mic;
       const since=Date.now();
       mic.lang=language()==='en-US'?'en-US':'ko-KR';
+      preferLocalSpeech(mic,Recognition);
       mic.continuous=false;
       mic.interimResults=true;
       hearingVoice=false;
@@ -152,6 +156,7 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
       };
       mic.onerror=e=>{
         if(!release(mic))return;
+        if(e.error==='language-not-supported')refreshSpeech(Recognition,mic.lang);
         if(e.error==='no-speech')return silence(since);
         if(e.error==='not-allowed'||e.error==='service-not-allowed')
           return fallback('마이크와 음성 인식 권한을 확인해 주세요. iPhone·iPad에서는 Safari에서 열고 Siri를 켜 주세요.');
@@ -176,5 +181,30 @@ export function createConversation({onText,onState,onFallback,onHear=()=>{},onSt
       return release(listening);
     },
     stop,resume,get active(){return enabled},get listening(){return !!listening},get standby(){return standby},
+  };
+}
+
+// The newest-first history doubles as a durable inbox. Do not re-fetch
+// completed receipts, revive erased requests, or play across pairing changes.
+export function createReplyInbox({entries,save,audience,canPlay,deliver}){
+  return {
+    receive(pending,replies){
+      let changed=false;
+      for(const entry of pending){
+        const reply=replies?.[entry.receipt];
+        if(typeof reply!=='string'||!reply.trim()||!entries().includes(entry))continue;
+        delete entry.receipt;
+        entry.reply=reply;
+        entry.readyFor=audience();
+        changed=true;
+      }
+      if(changed)save();
+    },
+    playNext(afterSpeech=false){
+      const item=entries().findLast(h=>h.readyFor===audience());
+      if(!item||!canPlay(afterSpeech))return false;
+      deliver(item);
+      return true;
+    },
   };
 }

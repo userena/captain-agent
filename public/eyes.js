@@ -1,3 +1,4 @@
+import {measureView} from './device-senses.js';
 const cancelled=()=>new DOMException('카메라 요청을 취소했어요.','AbortError');
 const ready=video=>video.readyState>=2&&video.videoWidth>0&&video.videoHeight>0;
 
@@ -122,6 +123,10 @@ export function createEyes({onChange=()=>{},onMotion=()=>{},windowRef=window,doc
     }
   }
 
+  function measure(){
+    if(!session?.active||session.track.muted||session.track.readyState==='ended')throw Error('먼저 “아이패드에서만 봐”라고 말해 주세요.');
+    return measureView(session.video,documentRef);
+  }
   async function capture(){
     const job=session;
     if(!job?.active)throw new Error('먼저 카메라를 켜 주세요.');
@@ -144,5 +149,5 @@ export function createEyes({onChange=()=>{},onMotion=()=>{},windowRef=window,doc
     finally{canvas.width=canvas.height=0}
     throw new Error('화면 한 장을 준비하지 못했어요. 다시 시도해 주세요.');
   }
-  return {start,stop,capture,attachPreview,get active(){return !!session?.active},get facing(){return facing}};
+  return {start,stop,measure,capture,attachPreview,get active(){return !!session?.active},get facing(){return facing}};
 }

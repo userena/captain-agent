@@ -10,15 +10,25 @@ export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,sa
         <small id="${ids[locale]}Info" aria-live="polite"></small>
         <button class="soft sampleVoice" data-sample="${locale}">${locale==='ko-KR'?'한국어 미리 듣기':'Preview English'}</button>
         </section>`).join('')}
+      <section class="voiceCard">
+        <label>닷의 한국어 말투<select id="pangTone"><option value="auto">평소 말투</option><option value="friend">친구처럼</option><option value="polite">다정한 존댓말</option></select></label>
+        <label>한국어 말 빠르기<select id="pangSpeed"><option value="0.84">천천히</option><option value="0.96">보통</option><option value="1.08">빠르게</option></select></label>
+      </section>
       <p>다른 목소리를 추가하려면 기기의 음성 설정에서 내려받은 뒤 이 화면을 다시 여세요. 브라우저에 따라 일부 음성만 표시될 수 있어요.</p>
       ${button('settings','설정으로 돌아가기','ChevronLeft','soft')}`);
+    const tone=document.getElementById('pangTone');
+    tone.value=pref('voice.tone','auto');
+    tone.onchange=()=>{save('voice.tone',tone.value);avatar.stop()};
+    const speed=document.getElementById('pangSpeed');
+    speed.value=String(pref('voice.rate',.96));
+    speed.onchange=()=>{save('voice.rate',Number(speed.value));avatar.stop()};
     const elements=providers.map(locale=>document.getElementById(ids[locale]));
     const populate=()=>{
       if(!sheet.open||!elements[0].isConnected)return;
       for(const [i,node] of elements.entries()){
         const lang=providers[i],options=avatar.voices(lang);
         const chosen=pref('voice.'+lang,'');
-        node.replaceChildren(new Option('기기 기본 음성',''));
+        node.replaceChildren(new Option(lang==='ko-KR'?'자동 선택 · 고품질 우선':'기기 기본 음성',''));
         for(const opt of options)node.add(new Option(opt.name+' · '+opt.lang,opt.id));
         node.value=options.some(opt=>opt.id===chosen)?chosen:'';
         node.disabled=!options.length;
@@ -39,7 +49,7 @@ export function createVoiceControls({api,modal,safe,notify,button,avatar,pref,sa
     populate();
     for(const sample of sheet.querySelectorAll('[data-sample]')){
       sample.onclick=()=>avatar.speak(sample.dataset.sample==='ko-KR'?
-        '안녕하세요. 팡팡이예요. 오늘은 뭘 도와드릴까요?':'Hello, I’m PangPang. How can I help you today?');
+        (tone.value==='friend'?'응, 듣고 있어. 지금 이 목소리는 어때?':'네, 듣고 있어요. 지금 이 목소리는 어때요?'):'Hello, I’m PangPang. How can I help you today?');
     }
   }
   function setup(){

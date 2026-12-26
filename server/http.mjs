@@ -1,5 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import * as icons from 'lucide';
+import {createTeamInbox} from './team-inbox.mjs';
 import {isNeighbor} from './network.mjs';
 import {prepareReplies,readReply,wrapPrompt} from './replies.mjs';
 
@@ -21,6 +22,8 @@ const publicFiles = {
   '/lab.js':'text/javascript',
   '/developer.js':'text/javascript',
   '/speech.js':'text/javascript',
+  '/device-senses.js':'text/javascript',
+  '/spoken-reply.js':'text/javascript',
   '/screen-speech.js':'text/javascript',
   '/voice-controls.js':'text/javascript',
   '/eyes.js':'text/javascript',
@@ -67,11 +70,12 @@ export async function readAvatar(classic, read=readFile) {
   return null;
 }
 
-export function handler({network, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, taskReplies, saveConfig, openWifi, stopWifi, wifiStatus,
+export function handler({network, voiceCheck, verifyHome, access, getService, monitor, routines, calendar, companion, mobileVoice, taskReplies, saveConfig, openWifi, stopWifi, wifiStatus,
   computers, calls, operations, controlStatus, screenSpeech, automatic = () => false, avatar = readAvatar}) {
   const owner = !network;
   const host = network?.address || '127.0.0.1';
   const rates = new Map();
+  const teams=createTeamInbox();
   return async function handle(req,res) {
     let stillAuthorized;
     const reply = (status, data) => {
@@ -248,6 +252,10 @@ export function handler({network, verifyHome, access, getService, monitor, routi
           return reply(200,{configured:status.configured===true,
             computerUse:['enabled','disabled'].includes(status.computerUse)?status.computerUse:'unknown'});
         }
+        case '/api/voice-check':
+          if(owner)return reply(200,voiceCheck?.snapshot()??{enabled:false,checks:[]});
+          if(!secure||!voiceCheck?.ack(caller,data.id,data.audio))return fail(403,privateAction);
+          return reply(200,{ok:true});
         case '/api/state': {
           const state = await getService({guest}).snapshot(owner);
           if (owner) return reply(200,{...state,owner,wifi:wifiStatus()});
@@ -270,18 +278,22 @@ export function handler({network, verifyHome, access, getService, monitor, routi
           const disconnect=new AbortController();
           const abort=()=>disconnect.abort();
           res.once?.('close',abort);
+          const trace=!owner&&(!vision||data.reviewView===true)&&data.voiceDot===true&&voiceCheck?.start(caller,secure);
+          const deferTeam=data.teamInbox===true&&(owner||secure)?
+            run=>teams.defer(caller,run,result=>trace?voiceCheck.finish(trace,result):undefined):undefined;
           let result;
           try{
-            const service=getService({guest,caller,secure:owner||secure,authorized:stillAuthorized,signal:disconnect.signal});
+            const service=getService({guest,caller,secure:owner||secure,authorized:stillAuthorized,signal:disconnect.signal,deferTeam});
             result=vision?await service.see(data):await service.submit(data);
           }
           finally{res.off?.('close',abort)}
           if (guest && result.target === 'codex') return fail(403, privateAction);
+          if(trace&&!result.team&&voiceCheck.finish(trace,result))return reply(200,{...result,voiceCheck:trace});
           return reply(200,result);
         }
         case '/api/task-replies':
           if(!guest||!taskReplies)return fail(403,privateAction);
-          return reply(200,await taskReplies(data.ids,caller));
+          return reply(200,teams.collect(data.ids,caller,await taskReplies(data.ids,caller)));
         case '/api/draft':
           if (typeof data.text !== 'string' || data.text.length>1400 || !data.text.trim()) return fail(400,'내용을 확인해 주세요.');
           await prepareReplies();
@@ -289,7 +301,7 @@ export function handler({network, verifyHome, access, getService, monitor, routi
         case '/api/replies': {
           if (!Array.isArray(data.ids) || data.ids.length>40) return fail(400,'답장 번호를 확인해 주세요.');
           const items=await Promise.all(data.ids.map(async id=>[id,await readReply(id)]));
-          return reply(200,{replies:Object.fromEntries(items.filter(([,answer])=>answer))});
+          return reply(200,teams.collect(data.ids,caller,{replies:Object.fromEntries(items.filter(([,answer])=>answer))}));
         }
         case '/api/organize':
           return reply(200,await getService().organize(data,caller));

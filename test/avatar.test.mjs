@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createAvatar } from '../public/avatar.js';
+import { createReplyInbox } from '../public/speech.js';
 
 const ko = { lang: 'ko-KR', localService: true };
 const remote = { lang: 'ko-KR', localService: false };
@@ -204,6 +205,78 @@ test('gesture preparation is silent, local, optional and does not alter playback
   assert.equal(sounds.length,2);
   assert.deepEqual(completed,[true]);
   assert.deepEqual(notices,[]);
+});
+
+test('a long team report keeps one voice, waits for every section and finishes once',t=>{
+  const {avatar,sounds,notices}=setup(t);
+  const done=[];
+  const text='3/3 응답\nGemini · '+'가'.repeat(65)+'다.\nAntigravity · '+'나'.repeat(90)+'다.\nCodex · '+'💡'.repeat(180)+' 끝.';
+  avatar.speak(text,ok=>done.push(ok));
+  assert.equal(sounds.length,1);
+  for(let i=0;i<sounds.length;i++){
+    assert.ok(i<10);
+    assert.ok(avatar.speaking);
+    assert.deepEqual(done,[]);
+    const part=sounds[i];
+    assert.equal(part.voice,ko);
+    assert.ok(Array.from(part.text).length<=140&&part.text.isWellFormed());
+    part.onstart();part.onend();part.onend();part.onerror();
+  }
+  assert.ok(sounds.length>2);
+  assert.equal(sounds.map(s=>s.text).join('').replace(/\s/g,''),text.replace(/\s/g,''));
+  assert.equal(avatar.speaking,false);
+  assert.deepEqual(done,[true]);
+  assert.deepEqual(notices,[]);
+});
+
+test('stopping midway cancels the report while an OS interruption releases the turn',t=>{
+  const {avatar,sounds}=setup(t);
+  const done=[];
+  avatar.speak('긴 답변입니다. '.repeat(60),ok=>done.push(ok));
+  sounds[0].onend();
+  avatar.stop();
+  sounds[1].onend();
+  assert.equal(sounds.length,2);
+  assert.deepEqual(done,[]);
+  avatar.speak('다음 요청',ok=>done.push(ok));
+  sounds[2].onerror({error:'interrupted'});
+  sounds[2].onend();
+  assert.equal(avatar.speaking,false);
+  assert.deepEqual(done,[false]);
+});
+
+test('incoming Dot replies survive an occupied mic and reload, then play in order once',t=>{
+  const {avatar,sounds}=setup(t);
+  let history=[{receipt:'second'},{receipt:'first'},{receipt:'missing'}],saved,blocked=true,mode='paired';
+  const inbox=createReplyInbox({
+    entries:()=>history,save:()=>{saved=JSON.stringify(history)},audience:()=>mode,
+    canPlay:()=>!blocked&&!avatar.speaking,
+    deliver(entry){
+      history=history.filter(e=>e!==entry);
+      avatar.speak(entry.reply,ok=>{if(ok)inbox.playNext(true)});
+    }
+  });
+  const pending=[...history,{receipt:'erased'}];
+  const replies={first:'첫 답장',second:'다음 답장',erased:'삭제된 요청'};
+  inbox.receive(pending,replies);
+  assert.equal(inbox.playNext(),false);
+  history=JSON.parse(saved);
+  assert.equal(history.length,3);
+  assert.deepEqual(history.map(h=>h.receipt),[undefined,undefined,'missing']);
+  blocked=false;
+  mode='guest';
+  assert.equal(inbox.playNext(),false);
+  mode='paired';
+  avatar.speak('팀 보고',()=>inbox.playNext(true));
+  assert.equal(inbox.playNext(),false);
+  sounds[0].onend();
+  assert.equal(sounds.length,2);
+  assert.equal(inbox.playNext(),false);
+  sounds[1].onend();
+  sounds[2].onend();
+  inbox.receive(pending,replies);
+  assert.equal(inbox.playNext(),false);
+  assert.deepEqual(sounds.map(s=>s.text),['팀 보고','첫 답장','다음 답장']);
 });
 
 test('absent speech synthesis exposes no choices and never delegates to another service',t=>{
