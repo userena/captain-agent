@@ -284,7 +284,7 @@ export function createRuntime({
       if(!guest&&result.type==='queued'&&!result.resumeUnconfirmed)dotPipeline.remember(scope(id),text);
       return result;
     }
-    return assistant({voiceDot,orchestrate:(text,id)=>dotPipeline.command(text,{allowed,caller,scope:scope(id),review,signal:cancel,secure:local||(!guest&&secure)}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+    return assistant({voiceDot:selected.dotUrl?voiceDot:undefined,orchestrate:(text,id)=>dotPipeline.command(text,{allowed,caller,scope:scope(id),review,signal:cancel,secure:local||(!guest&&secure)}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,
