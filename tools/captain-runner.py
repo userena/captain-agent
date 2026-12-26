@@ -1,5 +1,6 @@
 """Captain Agent Linux tests. stdin belongs to the supervisor, never to tests."""
 import os
+from pathlib import Path
 import select
 import signal
 import subprocess
@@ -30,7 +31,7 @@ def stop_group(process):
     process.wait()
 
 
-def run(suite):
+def run(suite, captain=False):
     if suite == 'smoke':
         if not os.path.isdir(os.getcwd()) or not os.access('.', os.R_OK | os.X_OK):
             print('프로젝트 폴더를 읽을 수 없어요.')
@@ -60,6 +61,13 @@ def run(suite):
                        if name.endswith(('.test.mjs', '.test.cjs', '.test.js')))
         if files:
             args = args + files
+    # Only the local Captain checkout identifies itself as the prepared lab.
+    # Other projects keep their own test commands and dependency layout.
+    if (captain and suite in ('node', 'npm') and os.environ.get('WSL_DISTRO_NAME') == 'Ubuntu'
+            and Path('tools/linux-check.py').is_file()
+            and Path('tools/captain-pipeline.mjs').is_file()
+            and (Path.home() / '.cache/pang/npm').is_dir()):
+        args = [sys.executable, '-I', '-u', 'tools/linux-check.py', 'linux']
     try:
         process = subprocess.Popen(args, stdin=subprocess.DEVNULL,
                                    stderr=subprocess.STDOUT, start_new_session=True)
@@ -80,4 +88,6 @@ def run(suite):
 
 
 if __name__ == '__main__':
-    sys.exit(run(sys.argv[1]) if len(sys.argv) == 2 else 2)
+    if len(sys.argv) < 2 or sys.argv[2:] not in ([], ['captain']):
+        sys.exit(2)
+    sys.exit(run(sys.argv[1], bool(sys.argv[2:])))

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -163,6 +163,22 @@ test('no execution until exact RUN, cancellation interrupts a pending model', as
   assert.ok(signal.aborted);
   assert.equal((await done()).state, 'cancelled');
   assert.equal(launch.mock.callCount(), 0);
+});
+
+test('only the Captain project in Ubuntu requests the prepared Linux Node test workspace',async t=>{
+  for(const [suite,distro,cwd,prepared] of [
+    ['npm','Ubuntu',process.cwd(),true],['node','Ubuntu',process.cwd(),true],
+    ['npm','Debian',process.cwd(),false],['node','Ubuntu',join(process.cwd(),'test'),false],
+    ['pytest','Ubuntu',process.cwd(),false]
+  ]){
+    const {lab,child,launch,done}=fake(t,{getRepo:()=>cwd});
+    await lab({...start,suite,distro});
+    const proc=await child();
+    const args=launch.mock.calls[0].arguments[1];
+    assert.deepEqual(args.slice(10),prepared?[suite,'captain']:[suite]);
+    proc.emit('close',0);
+    await done();
+  }
 });
 
 test('cancel and timeout close stdin, failed launches are reported only once', async t => {

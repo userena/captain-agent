@@ -74,7 +74,7 @@ export function createDeveloper({getState,api,modal,close,notify,respond,safe,sv
   const dev=async(task={})=>load('PC 개발 도구','dev',s=>{
     const selected=Object.hasOwn(programs,task.op)?task.op:'';
     const repo=getState()?.admin?.repo;
-    const ready={...s,dockerOpen:s.dockerDesktop,dockerList:s.engine};
+    const ready={...s,dockerOpen:s.dockerDesktop,dockerList:s.engine||s.ubuntu};
     const launch=op=>op==='dockerList'?containers():request('dev',{op},result=>{
       close();
       respond(programs[op][0],result.reply);
@@ -88,7 +88,7 @@ export function createDeveloper({getState,api,modal,close,notify,respond,safe,sv
       return record('작업 위치',folder)+unavailable+(selected&&ready[selected]?option(selected):'')+
         Object.keys(programs).filter(op=>ready[op]&&op!==selected&&op!=='dockerList').map(option).join('')+
         record('Docker'+(s.engine?' · 연결됨':''),s.reply)+
-        (s.engine&&selected!=='dockerList'?option('dockerList'):'')+a('상태 새로고침','RefreshCw',()=>dev(task));
+        (ready.dockerList&&selected!=='dockerList'?option('dockerList'):'')+a('상태 새로고침','RefreshCw',()=>dev(task));
     });
   });
 

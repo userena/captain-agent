@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { win32 } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
@@ -95,6 +96,19 @@ function dockerClient(apps,execute,linux) {
   return (args,timeout) => execute(file,[...prefix,...args],timeout);
 }
 
+async function engineReady(client,waking,sleep) {
+  for (const wait of waking ? [0,300,700,1200,1800] : [0]) {
+    if (wait) await sleep(wait);
+    try {
+      const {stdout} = await client(['version','--format','{{.Server.Version}}'],waking ? 2000 : 8000);
+      if (stdout.trim()) return true;
+    } catch (error) {
+      if (error.code === 'EACCES' || /permission denied|access is denied/i.test(error.stderr)) return false;
+    }
+  }
+  return false;
+}
+
 async function listContainers(client,cwd) {
   const format = '[{{json .ID}},{{json .Names}},{{json .State}},{{json .Image}},{{json (.Label "' + label + '")}}]';
   const {stdout} = await client(['container','ls','--all','--no-trunc','--filter','label=' + label + '=' + cwd,'--format',format]);
@@ -107,7 +121,7 @@ async function listContainers(client,cwd) {
   return rows;
 }
 
-export function createDevTools({getRepo,detect = discover,execute = run,start = launch,root = repository}) {
+export function createDevTools({getRepo,detect = discover,execute = run,start = launch,root = repository,sleep = delay}) {
   let installed;
   return async function tools({op,id,confirm}) {
     if (![...gui,'status','dockerList','dockerLogs'].includes(op) && !actions.has(op)) {
@@ -124,24 +138,28 @@ export function createDevTools({getRepo,detect = discover,execute = run,start = 
       if (!await openApp(apps,op,cwd,start)) throw new Error('PC에서 ' + name + ' 설치를 확인해 주세요.');
       return {...status,reply:name + ' 열기를 요청했어요.'};
     }
-    let linux = false;
-    if (apps.running && apps.ubuntu) {
+    const coldList = op === 'dockerList' && !!apps.ubuntu && !apps.running;
+    const windows = apps.docker && dockerClient(apps,execute,false);
+    let client = windows, linux = false;
+    // Keep the working Windows engine when Ubuntu is idle. Only an explicit
+    // list request may wake WSL, and only its read-only version probe retries.
+    if (coldList) {
+      await root(await getRepo());
+      if (windows) status.engine = await engineReady(windows,false,sleep);
+    }
+    if (apps.ubuntu && (apps.running || coldList && !status.engine)) {
+      const ubuntu = dockerClient(apps,execute,true);
       try {
-        const {stdout} = await dockerClient(apps,execute,true)(['--version']);
+        const {stdout} = await ubuntu(['--version'],coldList ? 15000 : 8000);
         linux = /^Docker version /i.test(stdout.trim());
         installed = linux ? apps.ubuntu : null;
       } catch { installed = null; }
+      if (linux) client = ubuntu;
     }
     status.docker = linux || !!apps.docker || (!!apps.ubuntu && installed===apps.ubuntu);
-    const client = dockerClient(apps,execute,linux);
-    if (linux || apps.docker) {
-      try {
-        const {stdout} = await client(['version','--format','{{.Server.Version}}']);
-        status.engine = !!stdout.trim();
-      } catch { /* Docker CLI installed, but daemon is stopped or inaccessible. */ }
-    }
+    if (linux || windows && !coldList) status.engine = await engineReady(client,coldList,sleep);
     const note = status.engine ? '로컬 Docker 엔진에 연결됐어요.' :
-      apps.ubuntu && !apps.running ? 'Ubuntu가 꺼져 있어요. 먼저 Ubuntu 터미널을 열어 주세요.' :
+      apps.ubuntu && !apps.running && !coldList ? 'Ubuntu가 꺼져 있어요. 컨테이너 목록을 요청하면 Ubuntu를 시작할 수 있어요.' :
       status.docker ? 'Docker 엔진 연결과 사용 권한을 확인해 주세요.' : 'Docker CLI 설치를 확인해 주세요.';
     if (op === 'status') return {...status,reply:note};
     if (!status.engine) throw new Error(note);

@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, relative, win32 } from 'node:path';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 
 const wsl = win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wsl.exe');
+const appRoot = fileURLToPath(new URL('../',import.meta.url));
 const runner = readFileSync(new URL('../tools/captain-runner.py', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const suites = new Set(['smoke', 'node', 'npm', 'pytest', 'unittest', 'go', 'cargo']);
 const providers = new Set(['pang', 'codex', 'gemini', 'claude']);
@@ -40,6 +42,9 @@ function execute({ job, cwd, controller }, { windows, launch, timeoutMs }) {
   for (const key of ['SystemRoot', 'WINDIR', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'TEMP', 'TMP',
     'HOME', 'USER', 'PATH', 'LANG', 'LC_ALL', 'TMPDIR']) {
     if (process.env[key]) env[key] = process.env[key];
+  }
+  if(windows && job.distro==='Ubuntu' && ['node','npm'].includes(job.suite) && !relative(appRoot,cwd)){
+    args.push('captain');
   }
   const child = launch(windows ? wsl : '/usr/bin/python3', args, {
     cwd, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'],

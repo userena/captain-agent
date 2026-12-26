@@ -8,16 +8,17 @@ const id = 'a'.repeat(64);
 const installed = {wt:'wt.exe',ps:'pwsh.exe',code:'Code.exe',wsl:'wsl.exe',ubuntu:'Ubuntu',running:true};
 
 // All programs, file lookups and Docker responses are simulated.
-function setup({apps=installed,offline=false,getRepo=()=>cwd,logs='',stderr=''}={}) {
-  const calls=[],windows=[];
+function setup({apps=installed,offline=false,bootFailures=0,getRepo=()=>cwd,logs='',stderr=''}={}) {
+  const calls=[],windows=[],waits=[];
   const tools = createDevTools({
     getRepo, detect:async()=>apps, root:async path=>path,
+    sleep:async ms=>waits.push(ms),
     start:async (...args)=>windows.push(args),
-    execute:async (file,args)=>{
-      calls.push({file,args});
+    execute:async (file,args,timeout)=>{
+      calls.push({file,args,timeout});
       if (args.includes('--version')) return {stdout:'Docker version 29.9.3, build test'};
       if (args.includes('version')) {
-        if (offline) throw new Error('private diagnostics');
+        if (offline || bootFailures-- > 0) throw new Error('private diagnostics');
         return {stdout:'29.9.3'};
       }
       if (args.includes('ls')) {
@@ -32,7 +33,7 @@ function setup({apps=installed,offline=false,getRepo=()=>cwd,logs='',stderr=''}=
       return {stdout:id};
     },
   });
-  return {tools,windows,calls};
+  return {tools,windows,calls,waits};
 }
 
 test('GUI actions always use the owner-configured project and fixed arguments',async()=>{
@@ -80,7 +81,40 @@ test('a stopped engine never triggers startup and an idle distro is not launched
   assert.ok(calls.every(({args})=>!args.includes('start')));
   const idle=setup({apps:{...installed,running:false}});
   assert.equal((await idle.tools({op:'status'})).engine,false);
+  for(const op of ['dockerLogs','dockerStart','dockerStop','dockerRestart'])
+    await assert.rejects(idle.tools({op,id,confirm:true}),/Ubuntu/);
   assert.equal(idle.calls.length,0);
+});
+
+test('explicit cold listing waits only for the selected Ubuntu daemon using its fixed socket',async()=>{
+  const apps={...installed,ubuntu:'Ubuntu-24.04',running:false};
+  const {tools,calls,windows,waits}=setup({apps,bootFailures:2});
+  const s=await tools({op:'dockerList',distro:'Other',host:'other'});
+  assert.ok(s.engine && s.containers.length===1);
+  assert.equal(windows.length,0);
+  assert.equal(waits.length,2);
+  const prefix=['-d',apps.ubuntu,'--cd','/','--exec','/usr/bin/env','-i','HOME=/nonexistent',
+    'PATH=/usr/bin:/bin','/usr/bin/docker','--host','unix:///var/run/docker.sock'];
+  for(const {file,args} of calls){
+    assert.equal(file,apps.wsl);
+    assert.deepEqual(args.slice(0,prefix.length),prefix);
+  }
+  assert.deepEqual(calls.map(c=>c.args[prefix.length]),['--version','version','version','version','container']);
+  assert.equal(calls.at(-1).args[prefix.length+1],'ls');
+  const stalled=setup({apps,offline:true});
+  await assert.rejects(stalled.tools({op:'dockerList'}),/Docker 엔진/);
+  assert.equal(stalled.calls.length,6);
+  assert.ok(stalled.calls.slice(1).every(c=>c.timeout===2000 && c.args.includes('version')));
+});
+
+test('an idle distro stays idle with a healthy Windows engine, and can wake if the pipe is down',async()=>{
+  const apps={...installed,running:false,docker:'docker.exe'};
+  const ready=setup({apps});
+  assert.ok((await ready.tools({op:'dockerList'})).engine);
+  assert.ok(ready.calls.every(c=>c.file===apps.docker&&c.args[1]==='npipe:////./pipe/docker_engine'));
+  const fallback=setup({apps,bootFailures:1});
+  assert.ok((await fallback.tools({op:'dockerList'})).engine);
+  assert.deepEqual(fallback.calls.map(c=>c.file),[apps.docker,apps.wsl,apps.wsl,apps.wsl]);
 });
 
 test('confirmed changes require a currently listed full ID and cannot cross a project switch',async()=>{

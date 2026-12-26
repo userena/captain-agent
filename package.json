@@ -9,6 +9,9 @@
     "node": ">=22.14.0"
   },
   "scripts": {
+    "dev:check": "node tools/dev.mjs check",
+    "dev:test": "node tools/dev.mjs test",
+    "dev:connect": "node tools/dev.mjs connect",
     "captain:status": "node tools/captain-pipeline.mjs status dusklet",
     "captain:quota": "node tools/captain-pipeline.mjs quota dusklet",
     "captain:verify": "node tools/captain-pipeline.mjs verify dusklet",

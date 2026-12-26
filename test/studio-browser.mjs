@@ -11,7 +11,7 @@ const fail=message=>{
   errors.push(message);
   throw new Error(message);
 };
-function fixture(){
+function fixture(devCalls){
   const agents=[
     {id:'device',name:'devices',status:'active',profile:{name:'모모',role:'기기 연결 확인',color:'rose'}},
     {id:'desktop',name:'pc',status:'completed',profile:{name:'구름',role:'PC 작업과 테스트',color:'lilac'}},
@@ -59,6 +59,8 @@ function fixture(){
         return {distros:['Ubuntu'],repo:'sample-app',models:models(),jobs};
       },
       dev({op}){
+        devCalls.push(op);
+        if(op==='dockerList')return {containers:[],reply:'이 Git 폴더의 Compose 컨테이너는 0개예요.'};
         if(op!=='status')fail('developer operation blocked: '+op);
         return {terminal:true,ubuntu:true,vscode:true,engine:false,reply:'컨테이너 서비스가 꺼져 있어요.'};
       },
@@ -93,7 +95,8 @@ const server=createServer((req,res)=>{
 });
 
 async function check(browser,origin,width,height){
-  serve=fixture();
+  const devCalls=[];
+  serve=fixture(devCalls);
   const context=await browser.newContext({viewport:{width,height},locale:'ko-KR',hasTouch:true,isMobile:true,
     serviceWorkers:'block',permissions:[]});
   try{
@@ -166,6 +169,11 @@ async function check(browser,origin,width,height){
     await panel('dev');
     await $('#sheet').getByText('VS Code 열기').waitFor();
     await fits('PC 개발 도구');
+    assert.deepEqual(devCalls,['status']);
+    await $('#sheet').getByText('컨테이너 목록 보기').click();
+    await $('#sheet').getByText('목록 새로고침').waitFor();
+    await fits('Docker 컨테이너');
+    assert.deepEqual(devCalls,['status','dockerList']);
     await back();
     await panel('lab');
     await $('#labStart:enabled').waitFor();

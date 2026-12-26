@@ -16,16 +16,31 @@ export function tailnet(status) {
   if (status?.BackendState!=='Running' || !self?.ID || self.Online!==true || self.Expired ||
       !self.UserID || self.Tags?.length || !login || !/^[\x21-\x7e]+$/.test(login) ||
       !host || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(host)) throw new Error('사설망 상태를 확인해 주세요.');
+  const peers=Object.values(status.Peer??{});
+  function eligible(peer) {
+    return peer?.Online===true && !!peer.ID && !peer.Expired && !peer.Tags?.length && !peer.ShareeNode &&
+      peer.UserID===self.UserID && !peer.AltSharerUserID && peer.ID!==self.ID;
+  }
   function identity(ip) {
     if (!isIP(ip)) return null;
-    const matches = Object.values(status.Peer??{}).filter(p=>p.TailscaleIPs?.includes(ip));
+    const matches = peers.filter(p=>Array.isArray(p?.TailscaleIPs)&&p.TailscaleIPs.includes(ip));
     if (matches.length!==1) return null;
     const [peer]=matches;
-    if (peer.Online!==true || !peer.ID || peer.Expired || peer.Tags?.length || peer.ShareeNode ||
-        peer.UserID!==self.UserID || peer.AltSharerUserID || peer.ID===self.ID) return null;
+    if (!eligible(peer)) return null;
     return digest(JSON.stringify([host,self.ID,login,peer.ID]));
   }
-  return {host, identity, authenticate(headers) {
+  function pairingIdentity(slot,ip){
+    if(!Object.hasOwn(devices,slot)||slot==='windows')return null;
+    const os=slot==='macbook'?'macos':'ios';
+    const candidates=peers.filter(p=>eligible(p)&&p.OS?.toLowerCase()===os&&
+      Array.isArray(p.TailscaleIPs)&&p.TailscaleIPs.some(isIP)&&(ip===undefined||p.TailscaleIPs.includes(ip)));
+    if(candidates.length!==1)return null;
+    const addresses=candidates[0].TailscaleIPs;
+    return identity(ip??addresses.find(isIP));
+  }
+  const https=Array.isArray(status.CertDomains)&&status.CertDomains.some(domain=>
+    typeof domain==='string'&&domain.replace(/\.$/,'').toLowerCase()===host);
+  return {host, identity, pairingIdentity, https, authenticate(headers) {
     if (headers.host!==host || headers['x-forwarded-host']!==host ||
         headers['x-forwarded-proto']!=='https' || headers['tailscale-user-login']!==login ||
         'tailscale-funnel-request' in headers) return null;
@@ -59,7 +74,10 @@ export function createRegistry({saved=[],save=()=>{},now=Date.now}={}) {
     for (const s of sessions.values()) {
       if (s.until>now() && (s.slot===slot || s.id===id)) throw new Error('먼저 기존 등록을 해제하세요.');
     }
-    for (const [name,p] of pending) if (p.id===id || p.until<=now()) pending.delete(name);
+    for (const [name,p] of pending) {
+      if(p.until<=now()||p.left<=0)pending.delete(name);
+      else if((p.id===id)!==(name===slot))throw new Error('진행 중인 기기 등록을 먼저 해제하세요.');
+    }
     const code = randomInt(1e8).toString().padStart(8,'0');
     pending.set(slot,{code,id,until:now()+300000,left:5});
     return code;

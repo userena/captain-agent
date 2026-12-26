@@ -25,6 +25,16 @@ function fixture({dirty=false,broken=false,missing=false,changed=false}={}){
   return {calls,models,pipeline};
 }
 const task='편지 저장 검토';
+test('docker listing has a single fixed development-tool path and no separate WSL launch',async()=>{
+  const calls=[];
+  const pipeline=createDusklet({exec:assert.fail,api:{},dev:async request=>{
+    calls.push(request);
+    return {ubuntu:true,engine:false};
+  }});
+  await pipeline('dockerList');
+  assert.deepEqual(calls,[{op:'dockerList'}]);
+});
+
 test('gate is read only and rejects dirty or changing candidates',async()=>{
   for(const options of [{},{dirty:true},{changed:true}]){
     const {pipeline,calls}=fixture(options);
