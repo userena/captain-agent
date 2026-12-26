@@ -2,14 +2,14 @@ import {spokenReply} from '../public/spoken-reply.js';
 import {chromium} from 'playwright-core';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {mkdtemp, mkdir, rm, writeFile, unlink} from 'node:fs/promises';
+import {mkdtemp, mkdir, realpath, rm, writeFile, unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import assert from 'node:assert/strict';
 import {createRuntime} from '../server/runtime.mjs';
 import {handler} from '../server/http.mjs';
 
-const directory=await mkdtemp(join(tmpdir(),'pang-app-test-'));
+const directory=await mkdtemp(join(await realpath(tmpdir()),'pang-app-test-'));
 const chats=[],screenJobs=[];
 const screenThread='11111111-2222-3333-4444-555555555555';
 await writeFile(join(directory,'preferences.json'),JSON.stringify({thread:screenThread}));

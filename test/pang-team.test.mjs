@@ -46,11 +46,11 @@ test('both Gemini limits must be known and positive',()=>{
 
 test('paired iPad voice command reaches configured Dot and a follow-up keeps just the requested topic',async t=>{
   const {createRuntime}=await import('../server/runtime.mjs');
-  const {mkdtemp,writeFile,readdir,unlink,rmdir}=await import('node:fs/promises');
+  const {mkdtemp,writeFile,readdir,realpath,unlink,rmdir}=await import('node:fs/promises');
   const {tmpdir}=await import('node:os');
   const {join}=await import('node:path');
   const {EventEmitter}=await import('node:events');
-  const directory=await mkdtemp(join(tmpdir(),'captain-pad-team-'));
+  const directory=await mkdtemp(join(await realpath(tmpdir()),'captain-pad-team-'));
   const home={name:'Wi-Fi',address:'192.168.9.8',netmask:'255.255.255.0',mac:'02:00:00:00:00:01'};
   const thread='11111111-2222-3333-4444-555555555555';
   const dotUrl='https://chatgpt.com/dots/'+thread+'~'+'b'.repeat(32);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -16,7 +16,7 @@ const conversation='c'.repeat(32);
 // Exercise the real automatic home handler. No sockets, CLI, UI, camera or
 // user profile are opened. The two transports share the same server handler.
 async function fixture(t,controlStatus){
-  const directory=mkdtempSync(join(tmpdir(),'captain-home-chat-'));
+  const directory=mkdtempSync(join(realpathSync.native(tmpdir()),'captain-home-chat-'));
   writeFileSync(join(directory,'preferences.json'),JSON.stringify({thread,dotUrl}));
   const env={profile:'a'.repeat(64),allowed:false,questions:[],reviews:[],jobs:[],reads:[]};
   let handle;
