@@ -1,3 +1,4 @@
+import {createDotPipeline} from './dot-pipeline.mjs';
 import {createCalendar} from './calendar.mjs';
 import {createCompanion} from './companion.mjs';
 import {createMobileVoice} from './mobile-voice.mjs';
@@ -233,7 +234,8 @@ export function createRuntime({
 
   // Also guard requests from the PC. Never send hub credentials to an address
   // on another network after roaming, even if it reuses the same private IPs.
-  function getService({ guest = false, caller = 'owner', authorized = () => true, signal } = {}) {
+  const dotPipeline=createDotPipeline();
+  function getService({ secure=false,guest = false, caller = 'owner', authorized = () => true, signal } = {}) {
     const binding = active;
     const selected = prefs;
     const requireHome = async () => {
@@ -273,7 +275,7 @@ export function createRuntime({
       if(action==='projectTest')throw new Error('프로젝트 테스트는 운영실에서 실행해 주세요.');
       await requireHome();return computers.run(id,action);
     }};
-    return assistant({ prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
+    return assistant({ orchestrate:text=>dotPipeline.command(text,{allowed,caller,review,signal:cancel,secure:local||(!guest&&secure)}),prefs, guard, guest, converse, relay, ops, hosts, controlStatus, ...(!guest && {agentPrefs, studio, work, organize, storage, wake:wakeInfo(binding?.network)}), cli: guest ? null : cli, ...(guest && {
       queue: async () => { throw new Error('노트북의 Codex에 작업을 요청해 주세요.'); },
     }), devices: {
       catalog: devices.catalog,
@@ -370,7 +372,7 @@ export function createRuntime({
   }
 
   return {
-    monitor, routines, calendar, companion, mobileVoice, calls, operations, controlStatus, screenSpeech, computers:{
+    dotPipeline,monitor, routines, calendar, companion, mobileVoice, calls, operations, controlStatus, screenSpeech, computers:{
       async manage(data){
         if(data.op==='add'&&!await verifyHome())throw new Error(homeError);
         return computers.manage(data,[prefs.pcName,...createDevices(prefs).catalog().map(d=>d.name)]);

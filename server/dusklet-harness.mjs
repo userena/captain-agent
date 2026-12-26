@@ -40,6 +40,10 @@ export function createDusklet({exec=execute,dev=createDevTools({getRepo:async()=
     return await aws('dynamodb','describe-table','--table-name',table,'--query','Table.TableStatus')==='ACTIVE';
   }
   return async function pipeline(action='status',{task='',signal,onStage=()=>{}}={}){
+    if(action==='dockerList'&&process.platform==='win32'){
+      const tools=await dev({op:'status'});
+      if(tools.ubuntu&&!tools.engine)await exec('wsl.exe',['-d','Ubuntu','--','docker','version','--format','{{.Server.Version}}'],root);
+    }
     if(['ubuntu','terminal','dockerList'].includes(action)) return dev({op:action});
     if(!['status','verify','gate','review','review-api','review-codex'].includes(action)) throw Error('지원하지 않는 작업');
     const gate=action==='gate';

@@ -41,6 +41,10 @@ function locate(provider,env,isFile) {
       const native=join(dir,'node_modules','@anthropic-ai','claude-code','bin','claude.exe');
       if (isFile(native)) return {file:native};
     }
+    if(provider==='gemini'){
+      const bundle=join(dir,'node_modules','@google','gemini-cli','bundle','gemini.js');
+      if(isFile(bundle)) return {file:process.execPath,entry:bundle};
+    }
     const entry = join(dir,'node_modules',packages[provider]);
     if (isFile(entry)) return {file:process.execPath,entry};
   }

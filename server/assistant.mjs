@@ -120,7 +120,7 @@ export function updatePreferences(prefs, request) {
   return validatePreferences(next);
 }
 
-export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devices = createDevices(prefs), queue = queueCommand, guard=powerGuard(), wake=null, guest=false, storage, work, organize,studio,agentPrefs,converse,relay,ops,hosts,controlStatus}) {
+export function assistant({orchestrate,prefs, cli, pc = createPC({name:prefs.pcName}), devices = createDevices(prefs), queue = queueCommand, guard=powerGuard(), wake=null, guest=false, storage, work, organize,studio,agentPrefs,converse,relay,ops,hosts,controlStatus}) {
   function screenTask(task){
     const video=relay&&parseYoutube(task);
     if(video&&video.action!=='panel')return relay('youtube',youtubeTask(video));
@@ -160,6 +160,19 @@ export function assistant({prefs, cli, pc = createPC({name:prefs.pcName}), devic
           if(intent.kind!=='task')return screenAnswer(intent.kind,spoken,controlStatus,guest);
         }
         return relay(request.target,text);
+      }
+      if(!request.route&&orchestrate){
+        const response=await orchestrate(spoken);
+        if(response)return response;
+        const ui=/^(?:(?:닷|dot)(?:아|야)?[\s,]+)?(안티그래비티|antigravity|지피티|챗지피티|gpt|chatgpt)\s*화면에서[\s,:]+((?:컴퓨터\s*유즈|computer use).+)$/i.exec(spoken);
+        if(ui){
+          const intent=screenIntent(ui[2],{explicit:true});
+          if(intent?.kind==='task'){
+            const app=/^(안티|anti)/i.test(ui[1])?'Antigravity':'ChatGPT';
+            return screenTask(app+' 화면에서 '+intent.text);
+          }
+          return screenAnswer(intent?.kind||'help',ui[2],controlStatus,guest);
+        }
       }
       let fallback;
       if(!request.route){

@@ -105,3 +105,8 @@ test('raw provider errors, tool activity, and cancelled runs never reach another
     assert.equal(execute.mock.callCount(),1);
   }
 });
+
+test('bundled Gemini entry is discovered without invoking the Windows shim',async()=>{
+  const cli=await discoverCli({...options,isFile:p=>p===join(bin,'node_modules','@google','gemini-cli','bundle','gemini.js')});
+  assert.equal(cli.available.gemini,true);
+});

@@ -272,7 +272,7 @@ export function handler({network, verifyHome, access, getService, monitor, routi
           res.once?.('close',abort);
           let result;
           try{
-            const service=getService({guest,caller,authorized:stillAuthorized,signal:disconnect.signal});
+            const service=getService({guest,caller,secure:owner||secure,authorized:stillAuthorized,signal:disconnect.signal});
             result=vision?await service.see(data):await service.submit(data);
           }
           finally{res.off?.('close',abort)}

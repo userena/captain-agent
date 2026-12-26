@@ -1,3 +1,4 @@
+import {existsSync} from 'node:fs';
 import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
@@ -36,7 +37,12 @@ try {
   jobs.unref();
   monitoring.unref();
   maintenance.unref();
+  const watch=()=>{if(existsSync(new URL('../.local/dusklet-watch.enabled',import.meta.url)))void runtime.dotPipeline.tick()};
+  const watcher=setInterval(watch,15000);
+  watcher.unref();
+  watch();
   function shutdown() {
+    clearInterval(watcher);
     clearInterval(jobs);
     clearInterval(maintenance);
     clearInterval(monitoring);
